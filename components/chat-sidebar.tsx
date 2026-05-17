@@ -7,6 +7,11 @@ import {
   PenSquare,
   MoreHorizontal,
   ChevronDown,
+  ChevronRight,
+  Database,
+  RefreshCw,
+  LogOut,
+  Settings,
 } from "lucide-react"
 import { useState } from "react"
 import type { ChatSession } from "@/app/page"
@@ -18,6 +23,12 @@ interface ChatSidebarProps {
   activeSessionId?: string
   onSelectSession: (sessionId: string) => void
   onNewChat: () => void
+  user: any
+  onLogout: () => void
+  connectionStatus: "connected" | "disconnected"
+  activeCatalogSchema: string
+  schemaTables: string[]
+  onRefreshMetadata: () => void
 }
 
 function timeAgo(dateStr: string): string {
@@ -84,6 +95,12 @@ export function ChatSidebar({
   activeSessionId,
   onSelectSession,
   onNewChat,
+  user,
+  onLogout,
+  connectionStatus,
+  activeCatalogSchema,
+  schemaTables,
+  onRefreshMetadata,
 }: ChatSidebarProps) {
   const [searchQuery, setSearchQuery] = useState("")
   const [olderExpanded, setOlderExpanded] = useState(true)
@@ -215,6 +232,74 @@ export function ChatSidebar({
           })
         )}
       </div>
+
+      {/* Database Schema Section */}
+      <div className="flex-1 overflow-y-auto border-t border-sidebar-border/50 px-2 py-4">
+        <div className="mb-3 flex items-center justify-between px-2">
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-sidebar-foreground/50">
+            Database Schema
+          </p>
+          <button 
+            onClick={onRefreshMetadata}
+            className="rounded p-1 text-sidebar-foreground/50 hover:bg-sidebar-accent hover:text-sidebar-foreground"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+          </button>
+        </div>
+
+        {connectionStatus === "connected" ? (
+          <div className="px-2">
+            <div className="mb-3 flex items-center gap-2 text-sm text-[#10b981]">
+              <Database className="h-4 w-4" />
+              <span className="font-medium">{activeCatalogSchema}</span>
+            </div>
+            
+            <div className="space-y-1">
+              {schemaTables.length > 0 ? (
+                schemaTables.map((table) => (
+                  <div key={table} className="flex items-center gap-2 rounded px-2 py-1.5 text-sm text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-foreground">
+                    <ChevronRight className="h-3 w-3" />
+                    <span>{table}</span>
+                  </div>
+                ))
+              ) : (
+                <p className="px-2 text-xs text-sidebar-foreground/40">No tables discovered</p>
+              )}
+            </div>
+          </div>
+        ) : (
+          <div className="px-4 py-2 text-center text-xs text-sidebar-foreground/40">
+            Disconnected
+          </div>
+        )}
+      </div>
+
+      {/* User Footer */}
+      {user && (
+        <div className="border-t border-sidebar-border p-3">
+          <div className="flex items-center justify-between rounded-xl border border-sidebar-border bg-sidebar-accent/30 p-2">
+            <div className="flex items-center gap-2">
+              <img src={user.avatar_url || "https://github.com/ghost.png"} alt={user.username} className="h-8 w-8 rounded-full" />
+              <span className="text-sm font-medium text-sidebar-foreground">{user.username}</span>
+            </div>
+            <button 
+              onClick={onLogout}
+              className="rounded p-1.5 text-xs text-sidebar-foreground/50 hover:text-sidebar-foreground"
+            >
+              Logout
+            </button>
+          </div>
+          
+          <div className="mt-3 flex items-center justify-between px-2 text-[11px]">
+            <div className="flex items-center gap-1.5">
+              <span className={`h-2 w-2 rounded-full ${connectionStatus === "connected" ? "bg-[#10b981]" : "bg-sidebar-foreground/30"}`} />
+              <span className="text-sidebar-foreground/50">
+                {connectionStatus === "connected" ? "Connected" : "Disconnected"}
+              </span>
+            </div>
+          </div>
+        </div>
+      )}
     </motion.aside>
   )
 }

@@ -160,13 +160,18 @@ function MessageResult({
             </button>
           ))}
           {/* Storm window / metadata chip on the right */}
-          {response.resultType === "chart" && (
-            <div className="ml-auto mr-3 flex flex-col items-end gap-0.5 py-1">
+          <div className="ml-auto mr-3 flex flex-row items-center gap-2 py-1">
+            {(response as any).isMockFallback && (
+              <span className="rounded bg-yellow-500/20 px-1.5 py-0.5 text-[9px] font-medium text-yellow-500">
+                Mock Mode
+              </span>
+            )}
+            {response.resultType === "chart" && (
               <span className="text-[10px] text-muted-foreground/50">
                 {response.rowCount} rows
               </span>
-            </div>
-          )}
+            )}
+          </div>
         </div>
 
         {/* Tab content */}

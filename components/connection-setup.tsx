@@ -1,0 +1,226 @@
+import { useState } from "react"
+import { motion } from "framer-motion"
+import { Database, X, CheckCircle2, AlertCircle } from "lucide-react"
+
+interface ConnectionSetupProps {
+  onTest: (params: any) => Promise<any>
+  onConnect: (params: any) => Promise<any>
+  onComplete: () => void
+}
+
+export function ConnectionSetup({ onTest, onConnect, onComplete }: ConnectionSetupProps) {
+  const [host, setHost] = useState("localhost")
+  const [port, setPort] = useState(8080)
+  const [catalog, setCatalog] = useState("aviation")
+  const [schema, setSchema] = useState("public")
+  const [username, setUsername] = useState("trino")
+  const [password, setPassword] = useState("")
+  const [ssl, setSsl] = useState(false)
+  const [status, setStatus] = useState<"idle" | "testing" | "success" | "error">("idle")
+  const [message, setMessage] = useState("")
+  const [isTested, setIsTested] = useState(false)
+
+  const handleInputChange = (setter: any) => (e: any) => {
+    setter(e.target.type === 'checkbox' ? e.target.checked : e.target.value)
+    setIsTested(false)
+    if (status !== "idle") {
+      setStatus("idle")
+      setMessage("")
+    }
+  }
+
+  const getParams = () => ({ 
+    host, 
+    port: Number(port), 
+    catalog, 
+    schema, 
+    username, 
+    password: password || undefined, 
+    ssl 
+  })
+
+  const handleTest = async () => {
+    setStatus("testing")
+    setMessage("Testing connection...")
+    try {
+      await onTest(getParams())
+      setStatus("success")
+      setMessage("Connection test successful!")
+      setIsTested(true)
+    } catch (e: any) {
+      setStatus("error")
+      setMessage(e.message || "Connection failed")
+      setIsTested(false)
+    }
+  }
+
+  const handleSaveAndDiscover = async () => {
+    if (!isTested) return
+    setStatus("testing")
+    setMessage("Saving and discovering metadata...")
+    try {
+      await onConnect(getParams())
+      setStatus("success")
+      setMessage("Connection saved & metadata discovered successfully!")
+      setTimeout(onComplete, 1000)
+    } catch (e: any) {
+      setStatus("error")
+      setMessage(e.message || "Failed to save and discover")
+    }
+  }
+
+  return (
+    <motion.div 
+      className="relative z-10 flex min-h-screen flex-col items-center justify-center px-4"
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+    >
+      <motion.div 
+        className="w-full max-w-lg rounded-xl border border-white/10 bg-[#121214] p-8 shadow-2xl backdrop-blur-2xl"
+        initial={{ y: 20, opacity: 0 }}
+        animate={{ y: 0, opacity: 1 }}
+        transition={{ duration: 0.4 }}
+      >
+        {/* Header */}
+        <div className="mb-8 flex items-center justify-between border-b border-white/5 pb-4">
+          <div className="flex items-center gap-3">
+            <Database className="h-5 w-5 text-[#00a381]" />
+            <h2 className="text-lg font-semibold tracking-wide text-white">Trino Connection</h2>
+          </div>
+          <button className="text-white/40 hover:text-white transition-colors">
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        {/* Form Fields */}
+        <div className="space-y-5">
+          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
+            <div className="space-y-2">
+              <label className="text-[11px] font-semibold uppercase tracking-wider text-white/50">Host</label>
+              <input 
+                type="text" 
+                value={host} 
+                onChange={handleInputChange(setHost)} 
+                className="w-full rounded-lg border border-white/10 bg-white/[0.03] px-3.5 py-2.5 text-sm text-white placeholder-white/20 focus:border-[#00a381] focus:bg-white/[0.05] focus:outline-none transition-colors" 
+                placeholder="localhost" 
+              />
+            </div>
+            <div className="space-y-2">
+              <label className="text-[11px] font-semibold uppercase tracking-wider text-white/50">Port</label>
+              <input 
+                type="number" 
+                value={port} 
+                onChange={handleInputChange(setPort)} 
+                className="w-full rounded-lg border border-white/10 bg-white/[0.03] px-3.5 py-2.5 text-sm text-white focus:border-[#00a381] focus:bg-white/[0.05] focus:outline-none transition-colors" 
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
+            <div className="space-y-2">
+              <label className="text-[11px] font-semibold uppercase tracking-wider text-white/50">Catalog</label>
+              <input 
+                type="text" 
+                value={catalog} 
+                onChange={handleInputChange(setCatalog)} 
+                className="w-full rounded-lg border border-white/10 bg-white/[0.03] px-3.5 py-2.5 text-sm text-white placeholder-white/20 focus:border-[#00a381] focus:bg-white/[0.05] focus:outline-none transition-colors" 
+                placeholder="aviation" 
+              />
+            </div>
+            <div className="space-y-2">
+              <label className="text-[11px] font-semibold uppercase tracking-wider text-white/50">Schema</label>
+              <input 
+                type="text" 
+                value={schema} 
+                onChange={handleInputChange(setSchema)} 
+                className="w-full rounded-lg border border-white/10 bg-white/[0.03] px-3.5 py-2.5 text-sm text-white placeholder-white/20 focus:border-[#00a381] focus:bg-white/[0.05] focus:outline-none transition-colors" 
+                placeholder="public" 
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
+            <div className="space-y-2">
+              <label className="text-[11px] font-semibold uppercase tracking-wider text-white/50">Username</label>
+              <input 
+                type="text" 
+                value={username} 
+                onChange={handleInputChange(setUsername)} 
+                className="w-full rounded-lg border border-white/10 bg-white/[0.03] px-3.5 py-2.5 text-sm text-white placeholder-white/20 focus:border-[#00a381] focus:bg-white/[0.05] focus:outline-none transition-colors" 
+                placeholder="trino" 
+              />
+            </div>
+            <div className="space-y-2">
+              <div className="flex items-baseline justify-between">
+                <label className="text-[11px] font-semibold uppercase tracking-wider text-white/50">Password</label>
+                <span className="text-[10px] text-white/30 lowercase">optional</span>
+              </div>
+              <input 
+                type="password" 
+                value={password} 
+                onChange={handleInputChange(setPassword)} 
+                className="w-full rounded-lg border border-white/10 bg-white/[0.03] px-3.5 py-2.5 text-sm text-white focus:border-[#00a381] focus:bg-white/[0.05] focus:outline-none transition-colors" 
+              />
+            </div>
+          </div>
+
+          {/* SSL Checkbox */}
+          <div className="pt-2">
+            <label className="flex items-center gap-3 cursor-pointer group text-sm text-white/70 hover:text-white select-none">
+              <input 
+                type="checkbox" 
+                checked={ssl} 
+                onChange={handleInputChange(setSsl)} 
+                className="h-4.5 w-4.5 rounded border-white/20 bg-white/[0.03] text-[#00a381] focus:ring-[#00a381] focus:ring-offset-0 focus:outline-none cursor-pointer transition-colors" 
+              />
+              Use SSL / TLS
+            </label>
+          </div>
+        </div>
+
+        {/* Feedback Message */}
+        {message && (
+          <motion.div 
+            className={`mt-6 flex items-start gap-2.5 rounded-lg p-3.5 text-xs border ${
+              status === "error" 
+                ? "bg-red-500/10 border-red-500/20 text-red-400" 
+                : status === "success" 
+                  ? "bg-[#00a381]/10 border-[#00a381]/20 text-[#00a381]" 
+                  : "bg-white/[0.03] border-white/10 text-white/70"
+            }`}
+            initial={{ opacity: 0, y: -10 }}
+            animate={{ opacity: 1, y: 0 }}
+          >
+            {status === "error" ? (
+              <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+            ) : status === "success" ? (
+              <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5" />
+            ) : (
+              <Database className="h-4 w-4 shrink-0 mt-0.5 animate-pulse" />
+            )}
+            <div>{message}</div>
+          </motion.div>
+        )}
+
+        {/* Footer Actions */}
+        <div className="mt-8 flex justify-end gap-4 border-t border-white/5 pt-6">
+          <button 
+            onClick={handleTest} 
+            disabled={status === "testing"} 
+            className="rounded-lg border border-white/20 bg-transparent px-5 py-2.5 text-sm font-medium text-white hover:bg-white/[0.05] disabled:opacity-40 disabled:hover:bg-transparent transition-colors focus:outline-none"
+          >
+            Test Connection
+          </button>
+          <button 
+            onClick={handleSaveAndDiscover} 
+            disabled={!isTested || status === "testing"} 
+            className="rounded-lg bg-[#00a381] px-5 py-2.5 text-sm font-medium text-white hover:bg-[#008f70] disabled:bg-white/[0.08] disabled:text-white/20 transition-colors focus:outline-none"
+          >
+            Connect & Save
+          </button>
+        </div>
+      </motion.div>
+    </motion.div>
+  )
+}
