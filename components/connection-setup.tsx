@@ -3,19 +3,20 @@ import { motion } from "framer-motion"
 import { Database, X, CheckCircle2, AlertCircle } from "lucide-react"
 
 interface ConnectionSetupProps {
+  initialConnection?: any
   onTest: (params: any) => Promise<any>
   onConnect: (params: any) => Promise<any>
   onComplete: () => void
 }
 
-export function ConnectionSetup({ onTest, onConnect, onComplete }: ConnectionSetupProps) {
-  const [host, setHost] = useState("localhost")
-  const [port, setPort] = useState(8080)
-  const [catalog, setCatalog] = useState("aviation")
-  const [schema, setSchema] = useState("public")
-  const [username, setUsername] = useState("trino")
-  const [password, setPassword] = useState("")
-  const [ssl, setSsl] = useState(false)
+export function ConnectionSetup({ initialConnection, onTest, onConnect, onComplete }: ConnectionSetupProps) {
+  const [host, setHost] = useState(initialConnection?.host || "localhost")
+  const [port, setPort] = useState(initialConnection?.port || 8080)
+  const [catalog, setCatalog] = useState(initialConnection?.catalog || "aviation")
+  const [schema, setSchema] = useState(initialConnection?.schema_name || "public")
+  const [username, setUsername] = useState(initialConnection?.username || "trino")
+  const [password, setPassword] = useState(initialConnection?.password || "")
+  const [ssl, setSsl] = useState(initialConnection?.ssl || false)
   const [status, setStatus] = useState<"idle" | "testing" | "success" | "error">("idle")
   const [message, setMessage] = useState("")
   const [isTested, setIsTested] = useState(false)
@@ -86,7 +87,7 @@ export function ConnectionSetup({ onTest, onConnect, onComplete }: ConnectionSet
         <div className="mb-8 flex items-center justify-between border-b border-white/5 pb-4">
           <div className="flex items-center gap-3">
             <Database className="h-5 w-5 text-[#00a381]" />
-            <h2 className="text-lg font-semibold tracking-wide text-white">Trino Connection</h2>
+            <h2 className="text-lg font-semibold tracking-wide text-white">Starburst / Trino Connection</h2>
           </div>
           <button className="text-white/40 hover:text-white transition-colors">
             <X className="h-5 w-5" />
@@ -153,7 +154,7 @@ export function ConnectionSetup({ onTest, onConnect, onComplete }: ConnectionSet
             </div>
             <div className="space-y-2">
               <div className="flex items-baseline justify-between">
-                <label className="text-[11px] font-semibold uppercase tracking-wider text-white/50">Password</label>
+                <label className="text-[11px] font-semibold uppercase tracking-wider text-white/50">Password / Token</label>
                 <span className="text-[10px] text-white/30 lowercase">optional</span>
               </div>
               <input 
@@ -172,7 +173,7 @@ export function ConnectionSetup({ onTest, onConnect, onComplete }: ConnectionSet
                 type="checkbox" 
                 checked={ssl} 
                 onChange={handleInputChange(setSsl)} 
-                className="h-4.5 w-4.5 rounded border-white/20 bg-white/[0.03] text-[#00a381] focus:ring-[#00a381] focus:ring-offset-0 focus:outline-none cursor-pointer transition-colors" 
+                className="h-3.5 w-3.5 rounded border-white/20 bg-white/[0.03] text-[#00a381] focus:ring-[#00a381] focus:ring-offset-0 focus:outline-none cursor-pointer transition-colors" 
               />
               Use SSL / TLS
             </label>

@@ -28,7 +28,11 @@ export interface MockResponse {
   followUps: string[]
   rowCount: number
   resultType: string
+  rows?: any[]
+  isMockFallback?: boolean
+  executionError?: string
 }
+
 
 // ---------- Aviation datasets ----------
 

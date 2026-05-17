@@ -2,7 +2,7 @@
 
 import { useState, useCallback, useEffect } from "react"
 import { AnimatePresence, motion } from "framer-motion"
-import { PanelLeft } from "lucide-react"
+import { PanelLeft, LogOut } from "lucide-react"
 import { AnimatedWave } from "@/components/animated-wave"
 import { LandingHero } from "@/components/landing-hero"
 import { ChatSidebar } from "@/components/chat-sidebar"
@@ -10,7 +10,7 @@ import { ChatWorkspace } from "@/components/chat-workspace"
 import { ChatInputBar } from "@/components/chat-input-bar"
 import { ThinkingTransition } from "@/components/thinking-transition"
 import { pickMockResponse } from "@/lib/mock-data"
-import { executeQuery, getCurrentUser, getGithubLoginUrl, logoutUser, getActiveConnection, getMetadataSchema, testConnection, fullConnect, discoverMetadata } from "@/lib/api"
+import { executeQuery, getCurrentUser, getGithubLoginUrl, logoutUser, getActiveConnection, getMetadataSchema, testConnection, fullConnect, discoverMetadata, disconnectConnection } from "@/lib/api"
 import { SkyQueryLogo } from "@/components/skyquery-logo"
 import { ThemeToggle } from "@/components/theme-toggle"
 import { AuthGate } from "@/components/auth-gate"
@@ -24,6 +24,7 @@ export interface ChatMessage {
   response: MockResponse | null
   timestamp: string
   isLoading: boolean
+  attachedCSV?: { name: string; headers: string[]; rows: any[] } | null
 }
 
 export interface ChatSession {
@@ -35,6 +36,106 @@ export interface ChatSession {
 
 type AppPhase = "loading" | "auth" | "connection" | "landing" | "thinking" | "workspace"
 
+function validateQuery(query: string, schemaMetadata: any): boolean {
+  const trimmed = query.trim();
+  if (trimmed.length < 3) return false;
+
+  const words = trimmed.toLowerCase()
+    .replace(/[^a-z0-9\s]/g, "") // remove punctuation
+    .split(/\s+/)
+    .filter(w => w.length > 0);
+
+  if (words.length === 0) return false;
+
+  // Comprehensive aviation-domain and standard query term dictionary
+  const validDomainTerms = new Set([
+    // Aviation terms
+    "flight", "flights", "airport", "airports", "weather", "radar", "track", "tracks", 
+    "plane", "planes", "airplane", "airplanes", "airline", "airlines", "route", "routes", 
+    "altitude", "altitudes", "speed", "speeds", "delay", "delays", "status", "coordinate", 
+    "coordinates", "pilot", "pilots", "carrier", "carriers", "icao", "iata", "observation", 
+    "observations", "elevation", "elevations", "wind", "temp", "temperature", "cloud", "rain",
+    "aircraft", "aircrafts", "aviation", "skyquery", "sky", "query",
+
+    // SQL / Query keywords
+    "show", "list", "get", "find", "select", "what", "where", "how", "who", "when", 
+    "average", "avg", "max", "min", "sum", "total", "group", "sort", "order", "filter", 
+    "limit", "count", "by", "top", "latest", "highest", "lowest", "many", "much", "all",
+    "chart", "graph", "table", "visualize", "view",
+
+    // CSV / Attachments
+    "csv", "file", "attachment", "uploaded", "upload", "dataset", "data"
+  ]);
+
+  // Extract table and column names from schemaMetadata
+  if (schemaMetadata && schemaMetadata.tables) {
+    schemaMetadata.tables.forEach((t: any) => {
+      if (t.name) {
+        validDomainTerms.add(t.name.toLowerCase());
+        // Also split table names by underscore/hyphen
+        t.name.toLowerCase().split(/[-_]/).forEach((sub: string) => {
+          if (sub.length > 2) validDomainTerms.add(sub);
+        });
+      }
+      if (t.columns) {
+        t.columns.forEach((c: any) => {
+          if (c.name) {
+            validDomainTerms.add(c.name.toLowerCase());
+            c.name.toLowerCase().split(/[-_]/).forEach((sub: string) => {
+              if (sub.length > 2) validDomainTerms.add(sub);
+            });
+          }
+        });
+      }
+    });
+  }
+
+  // Check if at least one word is in our validDomainTerms list
+  const hasValidWord = words.some(w => validDomainTerms.has(w));
+  return hasValidWord;
+}
+
+function generateSessionTitle(query: string): string {
+  if (!query) return "New Analysis";
+  let clean = query.toLowerCase().trim();
+
+  // Strip common conversational/command prefixes
+  const prefixes = [
+    "show me the", "show me", "query the", "query for", "query",
+    "list all", "list the", "list", "get all", "get", "find all",
+    "find", "display the", "display", "please show", "please"
+  ];
+
+  for (const prefix of prefixes) {
+    if (clean.startsWith(prefix + " ")) {
+      clean = clean.substring(prefix.length).trim();
+      break;
+    }
+  }
+
+  // Strip question marks or punctuation at the end
+  clean = clean.replace(/[?.,!;:]+$/, "").trim();
+
+  if (!clean) return "New Analysis";
+
+  // Convert to Title Case
+  const words = clean.split(/\s+/);
+  const titleCaseWords = words.map(word => {
+    if (!word) return "";
+    return word.charAt(0).toUpperCase() + word.slice(1);
+  });
+
+  // Limit to 4 to 6 words
+  const resultWords = titleCaseWords.slice(0, 6);
+
+  let title = resultWords.join(" ");
+  if (words.length > 6) {
+    title += "...";
+  }
+
+  return title;
+}
+
 export default function SkyQueryApp() {
   const [phase, setPhase] = useState<AppPhase>("loading")
   const [user, setUser] = useState<any>(null)
@@ -45,11 +146,64 @@ export default function SkyQueryApp() {
   const [currentSessionId, setCurrentSessionId] = useState<string | null>(null)
   const [isTyping, setIsTyping] = useState(false)
   const [pendingQuery, setPendingQuery] = useState<string | null>(null)
+  const [pendingCSV, setPendingCSV] = useState<{ name: string; headers: string[]; rows: any[] } | null>(null)
+  const [isRefreshingMetadata, setIsRefreshingMetadata] = useState(false)
+  const [avatarMenuOpen, setAvatarMenuOpen] = useState(false)
+  const [isOnboardingCompleting, setIsOnboardingCompleting] = useState(false)
 
   const currentSession = sessions.find((s) => s.id === currentSessionId) || null
 
+  // LocalStorage persistence helpers per user
+  const saveSessions = (username: string, sessionsList: ChatSession[], activeSessionId: string | null) => {
+    try {
+      const data = {
+        sessions: sessionsList,
+        currentSessionId: activeSessionId
+      };
+      localStorage.setItem(`skyquery_sessions_${username}`, JSON.stringify(data));
+    } catch (e) {
+      console.error("Failed to save sessions to localStorage", e);
+    }
+  };
+
+  const loadSessions = (username: string) => {
+    try {
+      const stored = localStorage.getItem(`skyquery_sessions_${username}`);
+      if (stored) {
+        return JSON.parse(stored);
+      }
+    } catch (e) {
+      console.error("Failed to load sessions from localStorage", e);
+    }
+    return { sessions: [], currentSessionId: null };
+  };
+
+  const clearSessions = (username: string) => {
+    try {
+      localStorage.removeItem(`skyquery_sessions_${username}`);
+    } catch (e) {
+      console.error("Failed to clear sessions in localStorage", e);
+    }
+  };
+
+  // Auto-save sessions whenever sessions, currentSessionId, or user changes
+  useEffect(() => {
+    if (user && user.username) {
+      saveSessions(user.username, sessions, currentSessionId);
+    }
+  }, [sessions, currentSessionId, user]);
+
   // Fetch initial state
   useEffect(() => {
+    // Parse URL parameter "q" at the very start of initial state fetch
+    const urlParams = new URLSearchParams(window.location.search);
+    const sharedQuery = urlParams.get("q");
+    if (sharedQuery) {
+      sessionStorage.setItem("pending_share_query", sharedQuery);
+      // Clean URL immediately
+      window.history.replaceState({}, document.title, window.location.pathname);
+    }
+
     async function loadInitialState() {
       console.log("Checking auth...");
       try {
@@ -62,21 +216,59 @@ export default function SkyQueryApp() {
         console.log("Authenticated user found", u);
         setUser(u);
 
+        // Restore user sessions from localStorage
+        const restored = loadSessions(u.username);
+        setSessions(restored.sessions);
+        setCurrentSessionId(restored.currentSessionId);
+
+        // Check if user just completed a fresh GitHub authorization
+        const justAuthorized = sessionStorage.getItem("just_authorized_github") === "true";
+
         const conn = await getActiveConnection();
-        if (!conn || !conn.is_active) {
-          setPhase("connection");
-          return;
+        if (conn && conn.is_active) {
+          setConnection(conn);
         }
-        setConnection(conn);
 
         const meta = await getMetadataSchema();
-        if (!meta || !meta.tables || meta.tables.length === 0) {
+        if (meta && meta.tables && meta.tables.length > 0) {
+          setSchemaMetadata(meta);
+        }
+
+        // Force connection setup if no active connection exists, schema is missing, OR they just logged in/authorized fresh!
+        if (!conn || !conn.is_active || !meta || !meta.tables || meta.tables.length === 0 || justAuthorized) {
           setPhase("connection");
           return;
         }
-        setSchemaMetadata(meta);
 
-        setPhase("landing");
+        // Check for pending share query!
+        const pendingShare = sessionStorage.getItem("pending_share_query");
+        if (pendingShare) {
+          sessionStorage.removeItem("pending_share_query");
+          const sessionId = `session-${Date.now()}`
+          const newSession: ChatSession = {
+            id: sessionId,
+            title: generateSessionTitle(pendingShare),
+            messages: [],
+            createdAt: new Date().toISOString(),
+          }
+          setSessions((prev) => [newSession, ...prev])
+          setCurrentSessionId(sessionId)
+          setPendingQuery(pendingShare)
+          setPhase("thinking")
+          return;
+        }
+
+        // Determine if we should restore to workspace or landing
+        let restoredPhase: AppPhase = "landing";
+        if (restored.currentSessionId) {
+          const activeSess = restored.sessions.find((s: any) => s.id === restored.currentSessionId);
+          if (activeSess && activeSess.messages && activeSess.messages.length > 0) {
+            restoredPhase = "workspace";
+            setSidebarOpen(true);
+          }
+        }
+
+        setPhase(restoredPhase);
       } catch (e) {
         console.error("Error during initial state load:", e);
         setPhase("auth");
@@ -90,20 +282,36 @@ export default function SkyQueryApp() {
     setUser(null);
     setConnection(null);
     setSchemaMetadata(null);
+    setSessions([]);
+    setCurrentSessionId(null);
     setPhase("auth");
   };
 
   const handleRefreshMetadata = async () => {
+    setIsRefreshingMetadata(true)
     try {
       const meta = await discoverMetadata();
       setSchemaMetadata(meta);
     } catch (e) {
       console.error("Failed to refresh metadata", e);
+    } finally {
+      setIsRefreshingMetadata(false)
     }
   };
 
+  const handleDisconnectDB = async () => {
+    try {
+      await disconnectConnection();
+    } catch (e) {
+      console.error("Failed to disconnect DB", e);
+    }
+    setConnection(null);
+    setSchemaMetadata(null);
+    setPhase("connection");
+  };
+
   const addMessageToSession = useCallback(
-    (sessionId: string, query: string) => {
+    (sessionId: string, query: string, attachedCSV?: { name: string; headers: string[]; rows: any[] } | null) => {
       const messageId = `msg-${Date.now()}`
       const newMessage: ChatMessage = {
         id: messageId,
@@ -111,6 +319,7 @@ export default function SkyQueryApp() {
         response: null,
         timestamp: new Date().toISOString(),
         isLoading: true,
+        attachedCSV
       }
 
       setSessions((prev) =>
@@ -123,37 +332,154 @@ export default function SkyQueryApp() {
 
       // Start API call, fallback to mock data
       const runQuery = async () => {
+        // Validation check
+        const isValid = validateQuery(query, schemaMetadata);
+        if (!isValid) {
+          const invalidResponse: MockResponse = {
+            summary: "I couldn’t understand this query. Try asking about flights, airports, weather, or radar tracks.",
+            kpis: [],
+            chartTitle: "Invalid Query",
+            chartBars: [],
+            tableHeaders: [],
+            tableRows: [],
+            sql: "",
+            followUps: [
+              "Show flights grouped by status",
+              "Show airports sorted by elevation",
+              "Show weather observations over time"
+            ],
+            rowCount: 0,
+            resultType: "invalid",
+            isMockFallback: false
+          };
+
+          setTimeout(() => {
+            setSessions((prev) =>
+              prev.map((s) =>
+                s.id === sessionId
+                  ? {
+                      ...s,
+                      messages: s.messages.map((m) =>
+                        m.id === messageId
+                          ? { ...m, response: invalidResponse, isLoading: false }
+                          : m
+                      ),
+                    }
+                  : s
+              )
+            );
+          }, 400);
+          return;
+        }
+
+        let csvFile = attachedCSV;
+        if (!csvFile && sessionId) {
+          const sess = sessions.find((s) => s.id === sessionId);
+          if (sess && sess.messages) {
+            // Find the most recent message that had an attachedCSV
+            for (let i = sess.messages.length - 1; i >= 0; i--) {
+              const msg = sess.messages[i];
+              if (msg.attachedCSV) {
+                csvFile = msg.attachedCSV;
+                break;
+              }
+            }
+          }
+        }
+
+        const queryLower = query.toLowerCase();
+        const hasCsvWord = queryLower.includes("csv") || queryLower.includes("attachment") || queryLower.includes("uploaded") || (csvFile && queryLower.includes(csvFile.name.toLowerCase().split(".")[0]));
+        
+        if (csvFile && hasCsvWord) {
+          const headers = csvFile.headers;
+          const rows = csvFile.rows;
+          
+          const numericCols = headers.filter(h => {
+            return rows.some(r => {
+              const val = Number(r[h]);
+              return !isNaN(val) && String(r[h]).trim() !== "";
+            });
+          });
+          const categoricalCols = headers.filter(h => !numericCols.includes(h));
+
+          const mockResponse: MockResponse = {
+            summary: `Successfully parsed and visualized attached dataset: ${csvFile.name}. Identified ${categoricalCols.length} categorical columns and ${numericCols.length} numeric metrics.`,
+            kpis: [
+              { label: "Total Rows", value: String(rows.length), sub: "Uploaded CSV rows" },
+              { label: "Attributes", value: String(headers.length), sub: "Data columns" },
+              { label: "Numeric Columns", value: String(numericCols.length), sub: numericCols.join(", ") || "None" },
+              { label: "Categorical Columns", value: String(categoricalCols.length), sub: categoricalCols.slice(0, 2).join(", ") || "None" }
+            ],
+            chartTitle: `Visualizing attachment: ${csvFile.name}`,
+            chartBars: rows.slice(0, 10).map((r, idx) => ({
+              label: String(r[categoricalCols[0] || headers[0]] || `Row ${idx + 1}`),
+              value: Number(r[numericCols[0] || headers[0]]) || 0,
+              color: "primary"
+            })),
+            tableHeaders: headers,
+            tableRows: rows.map(r => ({
+              cells: headers.map(h => String(r[h] || ""))
+            })),
+            sql: `-- Custom query executed on client-side uploaded CSV:\nSELECT * FROM read_csv('${csvFile.name}')`,
+            followUps: [`Summarize ${csvFile.name}`, `Analyze data in ${csvFile.name}`],
+            rowCount: rows.length,
+            resultType: "chart",
+            rows: rows,
+            isMockFallback: true
+          };
+
+          setTimeout(() => {
+            setSessions((prev) =>
+              prev.map((s) =>
+                s.id === sessionId
+                  ? {
+                      ...s,
+                      messages: s.messages.map((m) =>
+                        m.id === messageId
+                          ? { ...m, response: mockResponse, isLoading: false }
+                          : m
+                      ),
+                    }
+                  : s
+              )
+            );
+          }, 600);
+          return;
+        }
+
         try {
-          const apiResponse = await executeQuery(query, sessionId);
+          const apiResponse = await executeQuery(query, sessionId, csvFile);
           setSessions((prev) =>
             prev.map((s) =>
               s.id === sessionId
                 ? {
-                    ...s,
-                    messages: s.messages.map((m) =>
-                      m.id === messageId
-                        ? { ...m, response: apiResponse, isLoading: false }
-                        : m
-                    ),
-                  }
+                  ...s,
+                  messages: s.messages.map((m) =>
+                    m.id === messageId
+                      ? { ...m, response: apiResponse, isLoading: false }
+                      : m
+                  ),
+                }
                 : s
             )
           );
-        } catch (error) {
+        } catch (error: any) {
           console.error("Backend failed, using mock data:", error);
+          const errorMsg = error?.message || String(error);
           const mockResponse = pickMockResponse(query);
-          (mockResponse as any).isMockFallback = true;
+          mockResponse.isMockFallback = true;
+          mockResponse.executionError = errorMsg;
           setSessions((prev) =>
             prev.map((s) =>
               s.id === sessionId
                 ? {
-                    ...s,
-                    messages: s.messages.map((m) =>
-                      m.id === messageId
-                        ? { ...m, response: mockResponse, isLoading: false }
-                        : m
-                    ),
-                  }
+                  ...s,
+                  messages: s.messages.map((m) =>
+                    m.id === messageId
+                      ? { ...m, response: mockResponse, isLoading: false }
+                      : m
+                  ),
+                }
                 : s
             )
           );
@@ -162,11 +488,127 @@ export default function SkyQueryApp() {
 
       runQuery();
     },
-    []
+    [sessions]
+  )
+
+  const handleRefreshQuery = useCallback(
+    async (sessionId: string, messageId: string, query: string) => {
+      setSessions((prev) =>
+        prev.map((s) =>
+          s.id === sessionId
+            ? {
+                ...s,
+                messages: s.messages.map((m) =>
+                  m.id === messageId ? { ...m, isLoading: true, response: null } : m
+                ),
+              }
+            : s
+        )
+      );
+
+      try {
+        const currentSess = sessions.find((s) => s.id === sessionId);
+        const msgObj = currentSess?.messages.find((m) => m.id === messageId);
+        const attachedCSV = msgObj?.attachedCSV || null;
+
+        const queryLower = query.toLowerCase();
+        const hasCsvWord = queryLower.includes("csv") || queryLower.includes("attachment") || queryLower.includes("uploaded") || (attachedCSV && queryLower.includes(attachedCSV.name.toLowerCase().split(".")[0]));
+
+        if (attachedCSV && hasCsvWord) {
+          const headers = attachedCSV.headers;
+          const rows = attachedCSV.rows;
+          
+          const numericCols = headers.filter(h => {
+            return rows.some(r => {
+              const val = Number(r[h]);
+              return !isNaN(val) && String(r[h]).trim() !== "";
+            });
+          });
+          const categoricalCols = headers.filter(h => !numericCols.includes(h));
+
+          const mockResponse: MockResponse = {
+            summary: `Successfully parsed and visualized attached dataset: ${attachedCSV.name}. Identified ${categoricalCols.length} categorical columns and ${numericCols.length} numeric metrics.`,
+            kpis: [
+              { label: "Total Rows", value: String(rows.length), sub: "Uploaded CSV rows" },
+              { label: "Attributes", value: String(headers.length), sub: "Data columns" },
+              { label: "Numeric Columns", value: String(numericCols.length), sub: numericCols.join(", ") || "None" },
+              { label: "Categorical Columns", value: String(categoricalCols.length), sub: categoricalCols.slice(0, 2).join(", ") || "None" }
+            ],
+            chartTitle: `Visualizing attachment: ${attachedCSV.name}`,
+            chartBars: rows.slice(0, 10).map((r, idx) => ({
+              label: String(r[categoricalCols[0] || headers[0]] || `Row ${idx + 1}`),
+              value: Number(r[numericCols[0] || headers[0]]) || 0,
+              color: "primary"
+            })),
+            tableHeaders: headers,
+            tableRows: rows.map(r => ({
+              cells: headers.map(h => String(r[h] || ""))
+            })),
+            sql: `-- Custom query executed on client-side uploaded CSV:\nSELECT * FROM read_csv('${attachedCSV.name}')`,
+            followUps: [`Summarize ${attachedCSV.name}`, `Analyze data in ${attachedCSV.name}`],
+            rowCount: rows.length,
+            resultType: "chart",
+            rows: rows,
+            isMockFallback: true
+          };
+
+          setTimeout(() => {
+            setSessions((prev) =>
+              prev.map((s) =>
+                s.id === sessionId
+                  ? {
+                      ...s,
+                      messages: s.messages.map((m) =>
+                        m.id === messageId
+                          ? { ...m, response: mockResponse, isLoading: false }
+                          : m
+                      ),
+                    }
+                  : s
+              )
+            );
+          }, 600);
+          return;
+        }
+
+        const apiResponse = await executeQuery(query, sessionId, attachedCSV);
+        setSessions((prev) =>
+          prev.map((s) =>
+            s.id === sessionId
+              ? {
+                  ...s,
+                  messages: s.messages.map((m) =>
+                    m.id === messageId ? { ...m, response: apiResponse, isLoading: false } : m
+                  ),
+                }
+              : s
+          )
+        );
+      } catch (error: any) {
+        console.error("Backend failed, using mock data:", error);
+        const errorMsg = error?.message || String(error);
+        const mockResponse = pickMockResponse(query);
+        mockResponse.isMockFallback = true;
+        mockResponse.executionError = errorMsg;
+        setSessions((prev) =>
+          prev.map((s) =>
+            s.id === sessionId
+              ? {
+                  ...s,
+                  messages: s.messages.map((m) =>
+                    m.id === messageId ? { ...m, response: mockResponse, isLoading: false } : m
+                  ),
+                }
+              : s
+          )
+        );
+      }
+    },
+    [sessions]
   )
 
   const handleQuerySubmit = useCallback(
-    (query: string) => {
+    (query: string, attachedCSV?: { name: string; headers: string[]; rows: any[] } | null) => {
       setIsTyping(false)
 
       if (!user) {
@@ -190,20 +632,21 @@ export default function SkyQueryApp() {
         const sessionId = `session-${Date.now()}`
         const newSession: ChatSession = {
           id: sessionId,
-          title: query,
+          title: generateSessionTitle(query),
           messages: [],
           createdAt: new Date().toISOString(),
         }
         setSessions((prev) => [newSession, ...prev])
         setCurrentSessionId(sessionId)
         setPendingQuery(query)
+        setPendingCSV(attachedCSV || null)
         setPhase("thinking")
       } else if (phase === "workspace" && currentSessionId) {
         // Follow-up: append message to current session
-        addMessageToSession(currentSessionId, query)
+        addMessageToSession(currentSessionId, query, attachedCSV)
       }
     },
-    [phase, currentSessionId, addMessageToSession]
+    [phase, currentSessionId, addMessageToSession, user, connection, schemaMetadata]
   )
 
   const handleThinkingComplete = useCallback(() => {
@@ -212,16 +655,51 @@ export default function SkyQueryApp() {
 
     // Now add the first message to the session
     if (currentSessionId && pendingQuery) {
-      addMessageToSession(currentSessionId, pendingQuery)
+      addMessageToSession(currentSessionId, pendingQuery, pendingCSV)
       setPendingQuery(null)
+      setPendingCSV(null)
     }
-  }, [currentSessionId, pendingQuery, addMessageToSession])
+  }, [currentSessionId, pendingQuery, pendingCSV, addMessageToSession])
 
   const handleSessionSelect = useCallback(
     (sessionId: string) => {
       setCurrentSessionId(sessionId)
+
+      const selected = sessions.find((s) => s.id === sessionId)
+      if (selected && selected.messages && selected.messages.length > 0) {
+        setPhase("workspace")
+      } else {
+        setPhase("landing")
+      }
+      setSidebarOpen(true)
     },
-    []
+    [sessions]
+  )
+
+  const handleDeleteSession = useCallback(
+    (sessionId: string) => {
+      setSessions((prev) => {
+        const updated = prev.filter((s) => s.id !== sessionId)
+
+        if (currentSessionId === sessionId) {
+          if (updated.length > 0) {
+            const nextActiveId = updated[0].id
+            setCurrentSessionId(nextActiveId)
+            const nextSess = updated[0]
+            if (nextSess.messages && nextSess.messages.length > 0) {
+              setPhase("workspace")
+            } else {
+              setPhase("landing")
+            }
+          } else {
+            setCurrentSessionId(null)
+            setPhase("landing")
+          }
+        }
+        return updated
+      })
+    },
+    [currentSessionId]
   )
 
   const handleNewChat = useCallback(() => {
@@ -234,6 +712,7 @@ export default function SkyQueryApp() {
     }
     setSessions((prev) => [newSession, ...prev])
     setCurrentSessionId(sessionId)
+    setPhase("landing")
   }, [])
 
   const handleFollowUp = useCallback(
@@ -258,34 +737,109 @@ export default function SkyQueryApp() {
       </AnimatePresence>
 
       <AnimatePresence mode="wait">
-        {phase === "loading" ? (
-          <div key="loading" className="flex h-screen items-center justify-center">
-            <span className="text-muted-foreground">Loading...</span>
-          </div>
+        {isOnboardingCompleting ? (
+          <motion.div
+            key="onboarding-loading"
+            className="flex h-screen flex-col items-center justify-center gap-4 bg-background z-50 relative"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+          >
+            <div className="relative flex h-16 w-16 items-center justify-center">
+              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-primary/20 opacity-75" />
+              <div className="h-10 w-10 animate-spin rounded-full border-4 border-primary/20 border-t-primary" />
+            </div>
+            <h2 className="text-sm font-light tracking-widest text-muted-foreground uppercase animate-pulse">
+              Validating active connection & discovering schema...
+            </h2>
+          </motion.div>
+        ) : phase === "loading" ? (
+          <motion.div
+            key="loading"
+            className="flex h-screen flex-col items-center justify-center gap-4 bg-background"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+          >
+            <div className="relative flex h-16 w-16 items-center justify-center">
+              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-primary/20 opacity-75" />
+              <div className="h-10 w-10 animate-spin rounded-full border-4 border-primary/20 border-t-primary" />
+            </div>
+            <h2 className="text-sm font-light tracking-widest text-muted-foreground uppercase animate-pulse">
+              Initializing SkyQuery...
+            </h2>
+          </motion.div>
         ) : phase === "auth" ? (
-          <AuthGate key="auth" onLogin={() => window.location.href = getGithubLoginUrl()} />
-        ) : phase === "connection" ? (
-          <ConnectionSetup 
-            key="connection"
-            onTest={testConnection} 
-            onConnect={fullConnect}
-            onComplete={async () => {
-              const meta = await getMetadataSchema();
-              setSchemaMetadata(meta);
-              const conn = await getActiveConnection();
-              setConnection(conn);
-              setPhase("landing");
+          <AuthGate
+            key="auth"
+            onLogin={() => {
+              sessionStorage.setItem("just_authorized_github", "true");
+              window.location.href = getGithubLoginUrl();
             }}
           />
-        ) : phase === "landing" ? (
-          <LandingHero
-            key="landing"
-            onSubmit={handleQuerySubmit}
-            onTypingChange={setIsTyping}
+        ) : phase === "connection" ? (
+          <ConnectionSetup
+            key="connection"
+            initialConnection={connection}
+            onTest={testConnection}
+            onConnect={fullConnect}
+            onComplete={async () => {
+              setIsOnboardingCompleting(true);
+              try {
+                // Verify active connection is saved and correct
+                const conn = await getActiveConnection();
+                if (!conn || !conn.is_active) {
+                  alert("No active database connection found. Please enter configuration details, run Test Connection, then Connect & Save.");
+                  setIsOnboardingCompleting(false);
+                  setPhase("connection");
+                  return;
+                }
+                setConnection(conn);
+
+                // Verify schema metadata tables have been fetched successfully
+                const meta = await getMetadataSchema();
+                if (!meta || !meta.tables || meta.tables.length === 0) {
+                  alert("Metadata discovery returned empty schema. Ensure your Starburst catalog/schema contains active tables.");
+                  setIsOnboardingCompleting(false);
+                  setPhase("connection");
+                  return;
+                }
+                setSchemaMetadata(meta);
+
+                // Clear the fresh auth flag so it doesn't get stuck on subsequent page refreshes!
+                sessionStorage.removeItem("just_authorized_github");
+
+                // Check for pending share query!
+                const pendingShare = sessionStorage.getItem("pending_share_query");
+                if (pendingShare) {
+                  sessionStorage.removeItem("pending_share_query");
+                  const sessionId = `session-${Date.now()}`
+                  const newSession: ChatSession = {
+                    id: sessionId,
+                    title: generateSessionTitle(pendingShare),
+                    messages: [],
+                    createdAt: new Date().toISOString(),
+                  }
+                  setSessions((prev) => [newSession, ...prev])
+                  setCurrentSessionId(sessionId)
+                  setPendingQuery(pendingShare)
+                  setPhase("thinking");
+                } else {
+                  // Onboarding connection verified and completed successfully
+                  setPhase("landing");
+                }
+              } catch (error) {
+                console.error("Connection onboarding verification error:", error);
+                alert("An error occurred while validating the connection and loading metadata schema. Please configure again.");
+                setPhase("connection");
+              } finally {
+                setIsOnboardingCompleting(false);
+              }
+            }}
           />
-        ) : phase === "workspace" ? (
+        ) : (phase === "landing" || phase === "workspace") ? (
           <motion.div
-            key="workspace"
+            key="main-app"
             className="relative z-10 flex h-screen flex-col"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
@@ -293,7 +847,7 @@ export default function SkyQueryApp() {
           >
             {/* Top bar — shifts right when sidebar opens */}
             <motion.header
-              className="flex items-center justify-between border-b border-border/40 bg-background/80 px-4 py-3 backdrop-blur-xl transition-all duration-300"
+              className="relative z-20 flex items-center justify-between border-b border-border/40 bg-background/80 px-4 py-3 backdrop-blur-xl transition-all duration-300"
               style={{ marginLeft: sidebarOpen ? "288px" : "0" }}
               initial={{ y: -40, opacity: 0 }}
               animate={{ y: 0, opacity: 1 }}
@@ -302,12 +856,18 @@ export default function SkyQueryApp() {
               <div className="flex items-center gap-3">
                 <button
                   onClick={() => setSidebarOpen(!sidebarOpen)}
-                  className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+                  className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground cursor-pointer"
                   aria-label="Toggle sidebar"
                 >
                   <PanelLeft className="h-5 w-5" />
                 </button>
-                <SkyQueryLogo size="sm" />
+                <button
+                  onClick={() => setPhase("landing")}
+                  className="focus:outline-none cursor-pointer"
+                  title="Return to landing page"
+                >
+                  <SkyQueryLogo size="sm" />
+                </button>
                 {/* Connection badge */}
                 <div className="flex items-center gap-1.5 rounded-full bg-secondary/40 px-3 py-1 text-[11px] text-muted-foreground/70 cursor-pointer" onClick={() => setPhase("connection")}>
                   <span className="relative flex h-2 w-2">
@@ -328,8 +888,38 @@ export default function SkyQueryApp() {
                 <ThemeToggle />
                 {/* User avatar */}
                 {user && (
-                  <div className="flex h-7 w-7 items-center justify-center rounded-full overflow-hidden bg-secondary/60 text-xs font-semibold text-muted-foreground">
-                    <img src={user.avatar_url || "https://github.com/ghost.png"} alt={user.username} className="h-full w-full object-cover" />
+                  <div className="relative">
+                    <button
+                      onClick={() => setAvatarMenuOpen(!avatarMenuOpen)}
+                      className="flex h-7 w-7 items-center justify-center rounded-full overflow-hidden bg-secondary/60 text-xs font-semibold text-muted-foreground hover:ring-2 hover:ring-primary/50 transition-all focus:outline-none cursor-pointer"
+                    >
+                      <img src={user.avatar_url || "https://github.com/ghost.png"} alt={user.username} className="h-full w-full object-cover" />
+                    </button>
+                    {avatarMenuOpen && (
+                      <>
+                        <div
+                          className="fixed inset-0 z-40"
+                          onClick={() => setAvatarMenuOpen(false)}
+                        />
+                        <div className="absolute right-0 mt-2 w-48 rounded-lg border border-border bg-popover p-1 shadow-lg z-50 animate-in fade-in slide-in-from-top-1 duration-100">
+                          <div className="px-2.5 py-1.5 text-xs font-semibold text-muted-foreground">
+                            Signed in as
+                            <div className="text-foreground truncate font-normal mt-0.5">{user.username}</div>
+                          </div>
+                          <div className="h-px bg-border my-1" />
+                          <button
+                            onClick={() => {
+                              setAvatarMenuOpen(false);
+                              handleLogout();
+                            }}
+                            className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-red-500 hover:bg-red-500/10 transition-colors cursor-pointer"
+                          >
+                            <LogOut className="h-3.5 w-3.5" />
+                            Logout
+                          </button>
+                        </div>
+                      </>
+                    )}
                   </div>
                 )}
               </div>
@@ -342,13 +932,16 @@ export default function SkyQueryApp() {
               sessions={sessions}
               activeSessionId={currentSessionId || undefined}
               onSelectSession={handleSessionSelect}
+              onDeleteSession={handleDeleteSession}
               onNewChat={handleNewChat}
               user={user}
               onLogout={handleLogout}
               connectionStatus={connection ? "connected" : "disconnected"}
               activeCatalogSchema={connection ? `${connection.catalog}.${connection.schema_name}` : ""}
-              schemaTables={schemaMetadata?.tables?.map((t: any) => t.table_name) || []}
+              schemaTables={schemaMetadata?.tables || []}
               onRefreshMetadata={handleRefreshMetadata}
+              isRefreshingMetadata={isRefreshingMetadata}
+              onDisconnectDB={handleDisconnectDB}
             />
 
             {/* Main content area */}
@@ -356,44 +949,37 @@ export default function SkyQueryApp() {
               className="flex flex-1 flex-col overflow-hidden transition-all duration-300"
               style={{ marginLeft: sidebarOpen ? "288px" : "0" }}
             >
-              <div className="flex-1 overflow-y-auto">
-                <ChatWorkspace
-                  messages={currentSession?.messages || []}
-                  onFollowUp={handleFollowUp}
-                />
-              </div>
-              <ChatInputBar onSubmit={handleQuerySubmit} />
+              {phase === "landing" || !currentSession ? (
+                <div className="flex-1 overflow-y-auto">
+                  <LandingHero
+                    schemaMetadata={schemaMetadata}
+                    onSubmit={handleQuerySubmit}
+                    onTypingChange={setIsTyping}
+                    sessions={sessions}
+                    onSelectSession={handleSessionSelect}
+                  />
+                </div>
+              ) : (
+                <>
+                  <div className="flex-1 overflow-y-auto">
+                    <ChatWorkspace
+                      messages={currentSession?.messages || []}
+                      onFollowUp={handleFollowUp}
+                      schemaMetadata={schemaMetadata}
+                      sessionId={currentSessionId || ""}
+                      onRefreshQuery={handleRefreshQuery}
+                    />
+                  </div>
+                  <ChatInputBar 
+                    onSubmit={handleQuerySubmit} 
+                    isLoading={currentSession?.messages.some(m => m.isLoading)} 
+                  />
+                </>
+              )}
             </div>
           </motion.div>
         ) : null}
       </AnimatePresence>
-
-      {/* Debug Badges */}
-      <div className="fixed bottom-4 right-4 z-50 flex flex-col gap-2 rounded-lg border border-white/10 bg-black/60 p-3 backdrop-blur-md">
-        <div className="flex items-center justify-between gap-4">
-          <span className="text-[10px] font-semibold uppercase tracking-wider text-white/40">Status Check</span>
-        </div>
-        <div className="flex flex-col gap-1.5">
-          <div className="flex items-center gap-2">
-            <span className={`h-2.5 w-2.5 rounded-full ${user ? "bg-[#10b981]" : "bg-red-500"}`} />
-            <span className="text-xs text-white/80">Authenticated</span>
-          </div>
-          <div className="flex items-center gap-2">
-            <span className={`h-2.5 w-2.5 rounded-full ${connection ? "bg-[#10b981]" : "bg-red-500"}`} />
-            <span className="text-xs text-white/80">Trino Connected</span>
-          </div>
-          <div className="flex items-center gap-2">
-            <span className={`h-2.5 w-2.5 rounded-full ${schemaMetadata && schemaMetadata.tables && schemaMetadata.tables.length > 0 ? "bg-[#10b981]" : "bg-red-500"}`} />
-            <span className="text-xs text-white/80">Schema Loaded</span>
-          </div>
-          <div className="flex items-center gap-2">
-            <span className={`h-2.5 w-2.5 rounded-full ${connection && schemaMetadata && schemaMetadata.tables && schemaMetadata.tables.length > 0 ? "bg-[#10b981]" : "bg-yellow-500 animate-pulse"}`} />
-            <span className="text-xs text-white/80 font-medium">
-              {connection && schemaMetadata && schemaMetadata.tables && schemaMetadata.tables.length > 0 ? "Live Backend" : "Mock Mode"}
-            </span>
-          </div>
-        </div>
-      </div>
     </div>
   )
 }

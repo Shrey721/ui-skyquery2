@@ -1,6 +1,6 @@
 import { MockResponse } from "./mock-data";
 
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL 
+const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL
   ? `${process.env.NEXT_PUBLIC_API_BASE_URL}/api/v1`
   : "http://localhost:8000/api/v1";
 
@@ -32,14 +32,27 @@ async function fetchWithHandler(url: string, options: RequestInit = {}) {
   return data;
 }
 
-export async function executeQuery(question: string, sessionId?: string): Promise<MockResponse> {
+export async function executeQuery(
+  question: string,
+  sessionId?: string,
+  csvContext?: { name: string; headers: string[]; rows: any[] } | null
+): Promise<MockResponse> {
+  const body: any = { question };
+  if (csvContext) {
+    body.csvContext = {
+      name: csvContext.name,
+      headers: csvContext.headers,
+      rowCount: csvContext.rows.length
+    };
+  }
+
   const response = await fetch(`${QUERY_BASE_URL}/query`, {
     method: "POST",
     credentials: "include",
     headers: {
       "Content-Type": "application/json",
     },
-    body: JSON.stringify({ question }),
+    body: JSON.stringify(body),
   });
 
   if (!response.ok) {
@@ -98,6 +111,12 @@ export async function fullConnect(params: any) {
   });
 }
 
+export async function disconnectConnection() {
+  return fetchWithHandler(`${API_BASE_URL}/connections/disconnect`, {
+    method: "POST",
+  });
+}
+
 // --- Metadata API ---
 export async function getMetadataSchema() {
   try {
@@ -117,10 +136,10 @@ export async function discoverMetadata() {
 function adaptBackendResponse(backendData: any): MockResponse {
   // Extract rows and preview if any
   const rows: any[] = backendData?.execution?.rows || backendData?.execution?.preview || [];
-  
+
   // Extract table headers dynamically from the first row
   const tableHeaders = rows.length > 0 ? Object.keys(rows[0]) : [];
-  
+
   // Map table rows to array of cell strings
   const tableRows = rows.map((row) => ({
     cells: tableHeaders.map((header) => String(row[header])),
@@ -150,5 +169,6 @@ function adaptBackendResponse(backendData: any): MockResponse {
     followUps: ["How can I refine this?", "Export as CSV"],
     rowCount: rows.length,
     resultType: "rows",
+    rows,
   };
 }

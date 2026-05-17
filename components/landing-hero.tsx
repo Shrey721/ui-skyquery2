@@ -1,30 +1,168 @@
 "use client"
 
 import { motion, AnimatePresence } from "framer-motion"
-import { Send, ArrowRight } from "lucide-react"
+import { Send, ArrowRight, Paperclip, X } from "lucide-react"
 import { useState, useEffect, useRef, useCallback } from "react"
 
-interface LandingHeroProps {
-  onSubmit: (query: string) => void
-  onTypingChange?: (isTyping: boolean) => void
+
+
+export function generateSuggestionsFromMetadata(schemaMetadata: any): string[][] {
+  const defaultSuggestions = [
+    ["Show Delta delays at ATL yesterday", "Tables related to airports?", "Worst weather impact by carrier"],
+    ["On-time % by route last 7 days", "Show me tail numbers with 3+ delays", "Fleet utilization heatmap"],
+    ["Weather correlation with delays", "ORD vs MDW operational comparison", "Revenue by carrier this quarter"],
+  ];
+
+  if (!schemaMetadata || !schemaMetadata.tables || schemaMetadata.tables.length === 0) {
+    return defaultSuggestions;
+  }
+
+  try {
+    const tables = schemaMetadata.tables;
+    const generated: string[] = [];
+
+    // Let's get table names
+    const tableNames = tables.map((t: any) => (typeof t === "string" ? t : t.name || t.table_name || "")).filter(Boolean);
+
+    // Dynamic generation based on columns if available
+    tables.forEach((t: any) => {
+      const tName = typeof t === "string" ? t : t.name || t.table_name || "";
+      if (!tName) return;
+
+      const cols = Array.isArray(t.columns) ? t.columns.map((c: any) => (typeof c === "string" ? c : c.name || c.column_name || "")) : [];
+
+      if (tName.toLowerCase().includes("flight")) {
+        generated.push(`Show flight count grouped by status`);
+        if (cols.includes("airline") || cols.includes("carrier")) {
+          generated.push(`Compare flights by airline`);
+        }
+        if (cols.includes("origin") || cols.includes("destination")) {
+          generated.push(`Show flights from ATL by destination`);
+        }
+      } else if (tName.toLowerCase().includes("airport")) {
+        if (cols.includes("elevation_ft") || cols.includes("elevation")) {
+          generated.push(`Show airports sorted by elevation`);
+        } else {
+          generated.push(`Show airports sorted by size`);
+        }
+      } else if (tName.toLowerCase().includes("weather")) {
+        generated.push(`Show weather observations by airport`);
+      } else if (tName.toLowerCase().includes("radar") || tName.toLowerCase().includes("track")) {
+        generated.push(`Compare radar track altitude by flight`);
+      } else {
+        // Generic table / column matching!
+        generated.push(`Show total records in ${tName}`);
+        if (cols.length > 0) {
+          const firstCol = cols[0];
+          generated.push(`Find unique ${firstCol} in ${tName}`);
+          if (cols.length > 1) {
+            const secondCol = cols[1];
+            generated.push(`Group ${tName} by ${secondCol} showing counts`);
+          }
+        }
+      }
+    });
+
+    // Make sure we have enough unique suggestions, otherwise fill up with defaults
+    const uniqueGenerated = Array.from(new Set(generated));
+    while (uniqueGenerated.length < 9) {
+      // Pick random default suggestion that's not already in uniqueGenerated
+      const flatDefaults = defaultSuggestions.flat();
+      const randDefault = flatDefaults[Math.floor(Math.random() * flatDefaults.length)];
+      if (!uniqueGenerated.includes(randDefault)) {
+        uniqueGenerated.push(randDefault);
+      }
+    }
+
+    // Chunk uniqueGenerated into 3 groups of 3
+    const chunked: string[][] = [];
+    for (let i = 0; i < uniqueGenerated.length; i += 3) {
+      if (chunked.length < 3) {
+        chunked.push(uniqueGenerated.slice(i, i + 3));
+      }
+    }
+    return chunked;
+  } catch (e) {
+    console.error("Error generating suggestions from metadata:", e);
+    return defaultSuggestions;
+  }
 }
 
-const allSuggestions = [
-  ["Show Delta delays at ATL yesterday", "Tables related to airports?", "Worst weather impact by carrier"],
-  ["On-time % by route last 7 days", "Show me tail numbers with 3+ delays", "Fleet utilization heatmap"],
-  ["Weather correlation with delays", "ORD vs MDW operational comparison", "Revenue by carrier this quarter"],
-]
+interface LandingHeroProps {
+  schemaMetadata?: any
+  onSubmit: (query: string, attachedCSV?: { name: string; headers: string[]; rows: any[] } | null) => void
+  onTypingChange?: (isTyping: boolean) => void
+  sessions?: any[]
+  onSelectSession?: (sessionId: string) => void
+}
 
-export function LandingHero({ onSubmit, onTypingChange }: LandingHeroProps) {
+export function LandingHero({
+  schemaMetadata,
+  onSubmit,
+  onTypingChange,
+  sessions = [],
+  onSelectSession,
+}: LandingHeroProps) {
   const [query, setQuery] = useState("")
   const [isFocused, setIsFocused] = useState(false)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [chipSet, setChipSet] = useState(0)
   const [mousePos, setMousePos] = useState({ x: 0.5, y: 0.5 })
   const [chipsVisible, setChipsVisible] = useState(false)
+  const [attachedCSV, setAttachedCSV] = useState<{ name: string; headers: string[]; rows: any[] } | null>(null)
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+
+    const reader = new FileReader()
+    reader.onload = (event) => {
+      try {
+        const text = event.target?.result as string
+        const lines = text.split(/\r?\n/).filter(line => line.trim())
+        if (lines.length === 0) {
+          alert("CSV file is empty")
+          return
+        }
+
+        const headers = lines[0].split(",").map(h => h.trim().replace(/^["']|["']$/g, ""))
+        const rows = lines.slice(1).map(line => {
+          const values = line.split(",").map(v => v.trim().replace(/^["']|["']$/g, ""))
+          const rowObj: any = {}
+          headers.forEach((header, index) => {
+            rowObj[header] = values[index] || ""
+          })
+          return rowObj
+        })
+
+        setAttachedCSV({
+          name: file.name,
+          headers,
+          rows
+        })
+      } catch (err) {
+        console.error("Error parsing CSV:", err)
+        alert("Failed to parse CSV file. Ensure it is a valid comma-separated list.")
+      }
+    }
+    reader.readAsText(file)
+  }
+
+  const [allSuggestions, setAllSuggestions] = useState<string[][]>([
+    ["Show Delta delays at ATL yesterday", "Tables related to airports?", "Worst weather impact by carrier"],
+    ["On-time % by route last 7 days", "Show me tail numbers with 3+ delays", "Fleet utilization heatmap"],
+    ["Weather correlation with delays", "ORD vs MDW operational comparison", "Revenue by carrier this quarter"],
+  ]);
   const inputRef = useRef<HTMLInputElement>(null)
   const typingTimeoutRef = useRef<NodeJS.Timeout | null>(null)
   const containerRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (schemaMetadata) {
+      const generated = generateSuggestionsFromMetadata(schemaMetadata);
+      setAllSuggestions(generated);
+    }
+  }, [schemaMetadata]);
 
   // Rotate suggestion chips every 6 seconds
   useEffect(() => {
@@ -32,7 +170,7 @@ export function LandingHero({ onSubmit, onTypingChange }: LandingHeroProps) {
       setChipSet((prev) => (prev + 1) % allSuggestions.length)
     }, 6000)
     return () => clearInterval(interval)
-  }, [])
+  }, [allSuggestions.length])
 
   // Fade in chips when user scrolls near input area
   useEffect(() => {
@@ -70,7 +208,7 @@ export function LandingHero({ onSubmit, onTypingChange }: LandingHeroProps) {
       onTypingChange?.(false)
       // Brief glow pulse before submitting
       setTimeout(() => {
-        onSubmit(query.trim())
+        onSubmit(query.trim(), attachedCSV)
       }, 300)
     }
   }
@@ -80,7 +218,7 @@ export function LandingHero({ onSubmit, onTypingChange }: LandingHeroProps) {
     setIsSubmitting(true)
     onTypingChange?.(false)
     setTimeout(() => {
-      onSubmit(suggestion)
+      onSubmit(suggestion, attachedCSV)
     }, 300)
   }
 
@@ -97,7 +235,7 @@ export function LandingHero({ onSubmit, onTypingChange }: LandingHeroProps) {
   return (
     <motion.div
       ref={containerRef}
-      className="relative z-10 flex min-h-screen flex-col items-center justify-center px-4"
+      className="relative z-10 flex min-h-[calc(100vh-57px)] flex-col items-center justify-center px-4"
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0, y: -40, scale: 0.98 }}
@@ -172,7 +310,7 @@ export function LandingHero({ onSubmit, onTypingChange }: LandingHeroProps) {
       </motion.h1>
 
       <motion.p
-        className="mb-10 text-center text-lg text-muted-foreground md:text-xl"
+        className="mb-10 text-center text-lg text-slate-300 md:text-xl"
         initial={{ opacity: 0, y: 20 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.8, delay: 0.4 }}
@@ -183,14 +321,28 @@ export function LandingHero({ onSubmit, onTypingChange }: LandingHeroProps) {
       {/* Gemini-style search bar */}
       <motion.form
         onSubmit={handleSubmit}
-        className="relative w-full max-w-2xl"
+        className="relative w-full max-w-2xl flex flex-col gap-2.5"
         initial={{ opacity: 0, y: 20 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.8, delay: 0.6 }}
         layout
         layoutId="search-bar"
       >
-        <div className="group relative">
+        {attachedCSV && (
+          <div className="flex items-center gap-2 self-start rounded-full border border-primary/35 bg-primary/10 px-3.5 py-1 text-xs text-primary backdrop-blur-md animate-in fade-in slide-in-from-bottom-2 duration-200">
+            <Paperclip className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate max-w-[200px] font-medium text-slate-100">{attachedCSV.name}</span>
+            <span className="text-[10px] text-slate-400">({attachedCSV.rows.length} rows)</span>
+            <button
+              type="button"
+              onClick={() => setAttachedCSV(null)}
+              className="ml-1 rounded-full p-0.5 hover:bg-primary/20 transition-colors cursor-pointer text-slate-400 hover:text-slate-100"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          </div>
+        )}
+        <div className="group relative w-full">
           {/* Calm default border */}
           <div
             className="absolute -inset-[1px] rounded-full border transition-all duration-500"
@@ -226,10 +378,21 @@ export function LandingHero({ onSubmit, onTypingChange }: LandingHeroProps) {
               onChange={handleInputChange}
               onFocus={() => setIsFocused(true)}
               onBlur={() => setIsFocused(false)}
-              placeholder="Ask anything about your data...."
-              className="flex-1 rounded-full bg-transparent px-6 py-4 text-foreground placeholder:text-muted-foreground focus:outline-none"
+              placeholder="Ask anything about your data..."
+              className="flex-1 rounded-full bg-transparent px-6 py-4 text-foreground placeholder:text-zinc-600 focus:outline-none"
               aria-label="Query input"
             />
+            
+            <label className="mr-2 flex h-9 w-9 items-center justify-center rounded-full text-muted-foreground hover:bg-secondary hover:text-foreground cursor-pointer transition-colors" title="Attach CSV File">
+              <Paperclip className="h-4 w-4 text-slate-300" />
+              <input
+                type="file"
+                accept=".csv"
+                onChange={handleFileChange}
+                className="hidden"
+              />
+            </label>
+
             <button
               type="submit"
               disabled={!query.trim()}
@@ -243,7 +406,7 @@ export function LandingHero({ onSubmit, onTypingChange }: LandingHeroProps) {
       </motion.form>
 
       {/* Rotating animated suggestion chips */}
-      <div className="mt-8 h-12 w-full max-w-2xl">
+      <div className="mt-8 min-h-[48px] w-full max-w-2xl">
         <AnimatePresence mode="wait">
           {chipsVisible && (
             <motion.div
@@ -258,7 +421,7 @@ export function LandingHero({ onSubmit, onTypingChange }: LandingHeroProps) {
                 <motion.button
                   key={suggestion}
                   onClick={() => handleSuggestionClick(suggestion)}
-                  className="group flex items-center gap-1.5 rounded-full border border-border/30 bg-secondary/30 px-4 py-2 text-sm text-muted-foreground transition-all hover:border-primary/30 hover:bg-secondary/50 hover:text-foreground"
+                  className="group flex items-center gap-1.5 rounded-full border border-border/30 bg-secondary/30 px-4 py-2 text-sm text-slate-300 hover:text-white transition-all hover:border-primary/30 hover:bg-secondary/50"
                   initial={{ opacity: 0, y: 6 }}
                   animate={{ opacity: 1, y: 0 }}
                   transition={{ duration: 0.3, delay: i * 0.08 }}
@@ -272,9 +435,43 @@ export function LandingHero({ onSubmit, onTypingChange }: LandingHeroProps) {
         </AnimatePresence>
       </div>
 
+      {/* Recent Queries Grid on Landing */}
+      {sessions && sessions.length > 0 && (
+        <motion.div
+          className="mt-28 w-full max-w-2xl text-center space-y-3 opacity-50 hover:opacity-100 transition-opacity duration-300"
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.5, delay: 0.8 }}
+        >
+          <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+            Continue Recent Analysis
+          </h4>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {sessions.slice(0, 4).map((s: any) => {
+              const title = s.title || (s.messages[0]?.query ?? "New Query");
+              return (
+                <button
+                  key={s.id}
+                  onClick={() => onSelectSession?.(s.id)}
+                  className="flex items-center justify-between rounded-xl border border-border/30 bg-secondary/20 hover:bg-secondary/40 hover:border-primary/20 p-3.5 text-left text-xs transition-all cursor-pointer group"
+                >
+                  <div className="flex flex-col gap-0.5 truncate pr-2">
+                    <span className="font-medium text-foreground truncate">{title}</span>
+                    <span className="text-[10px] text-slate-400">
+                      {s.messages.length} queries &#183; {new Date(s.createdAt).toLocaleDateString()}
+                    </span>
+                  </div>
+                  <ArrowRight className="h-3.5 w-3.5 text-primary shrink-0 opacity-40 group-hover:opacity-100 transition-opacity" />
+                </button>
+              );
+            })}
+          </div>
+        </motion.div>
+      )}
+
       {/* Subtle bottom helper text */}
       <motion.p
-        className="absolute bottom-8 text-center text-xs text-muted-foreground/25"
+        className="absolute bottom-8 text-center text-xs text-slate-500/60"
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
         transition={{ duration: 1, delay: 1.5 }}

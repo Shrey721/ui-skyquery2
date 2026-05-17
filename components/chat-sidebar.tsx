@@ -22,13 +22,16 @@ interface ChatSidebarProps {
   sessions: ChatSession[]
   activeSessionId?: string
   onSelectSession: (sessionId: string) => void
+  onDeleteSession?: (sessionId: string) => void
   onNewChat: () => void
   user: any
   onLogout: () => void
   connectionStatus: "connected" | "disconnected"
   activeCatalogSchema: string
-  schemaTables: string[]
+  schemaTables: any[]
   onRefreshMetadata: () => void
+  isRefreshingMetadata?: boolean
+  onDisconnectDB?: () => void
 }
 
 function timeAgo(dateStr: string): string {
@@ -94,6 +97,7 @@ export function ChatSidebar({
   sessions,
   activeSessionId,
   onSelectSession,
+  onDeleteSession,
   onNewChat,
   user,
   onLogout,
@@ -101,9 +105,19 @@ export function ChatSidebar({
   activeCatalogSchema,
   schemaTables,
   onRefreshMetadata,
+  isRefreshingMetadata,
+  onDisconnectDB,
 }: ChatSidebarProps) {
   const [searchQuery, setSearchQuery] = useState("")
   const [olderExpanded, setOlderExpanded] = useState(true)
+  const [expandedTables, setExpandedTables] = useState<Record<string, boolean>>({})
+
+  const toggleTable = (tableName: string) => {
+    setExpandedTables((prev) => ({
+      ...prev,
+      [tableName]: !prev[tableName],
+    }))
+  }
 
   // Filter sessions by search query — match on title
   const filtered = sessions.filter((s) => {
@@ -203,28 +217,41 @@ export function ChatSidebar({
                     const meta = sessionMeta(session)
 
                     return (
-                      <button
-                        key={session.id}
-                        onClick={() => onSelectSession(session.id)}
-                        className={`group flex w-full flex-col rounded-lg px-3 py-2 text-left transition-colors ${
-                          isActive
-                            ? "bg-sidebar-accent text-sidebar-foreground"
-                            : "text-sidebar-foreground/60 hover:bg-sidebar-accent/50 hover:text-sidebar-foreground/80"
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="truncate text-sm">{title}</span>
-                          {isActive && (
-                            <div className="h-1.5 w-1.5 shrink-0 rounded-full bg-primary" />
-                          )}
-                          {!isActive && (
-                            <MoreHorizontal className="h-3.5 w-3.5 shrink-0 opacity-0 transition-opacity group-hover:opacity-40" />
-                          )}
-                        </div>
-                        <span className="mt-0.5 text-[11px] text-sidebar-foreground/30">
-                          {meta}
-                        </span>
-                      </button>
+                      <div key={session.id} className="relative group w-full">
+                        <button
+                          onClick={() => onSelectSession(session.id)}
+                          className={`flex w-full flex-col rounded-lg pl-3 pr-8 py-2 text-left transition-colors ${
+                            isActive
+                              ? "bg-sidebar-accent text-sidebar-foreground"
+                              : "text-sidebar-foreground/60 hover:bg-sidebar-accent/50 hover:text-sidebar-foreground/80"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2 w-full">
+                            <span className="truncate text-sm pr-1">{title}</span>
+                            {isActive && (
+                              <div className="h-1.5 w-1.5 shrink-0 rounded-full bg-primary" />
+                            )}
+                          </div>
+                          <span className="mt-0.5 text-[11px] text-sidebar-foreground/30">
+                            {meta}
+                          </span>
+                        </button>
+                        
+                        {/* Delete Chat Session Button */}
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            e.preventDefault();
+                            if (window.confirm(`Are you sure you want to delete session "${title}"?`)) {
+                              onDeleteSession?.(session.id);
+                            }
+                          }}
+                          className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-sidebar-foreground/20 hover:bg-sidebar-accent hover:text-red-400 opacity-0 group-hover:opacity-100 transition-all duration-200 cursor-pointer"
+                          title="Delete conversation"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
                     )
                   })}
               </div>
@@ -241,27 +268,68 @@ export function ChatSidebar({
           </p>
           <button 
             onClick={onRefreshMetadata}
-            className="rounded p-1 text-sidebar-foreground/50 hover:bg-sidebar-accent hover:text-sidebar-foreground"
+            disabled={isRefreshingMetadata}
+            className="rounded p-1 text-sidebar-foreground/50 hover:bg-sidebar-accent hover:text-sidebar-foreground disabled:opacity-50"
+            title="Refresh database schema"
           >
-            <RefreshCw className="h-3.5 w-3.5" />
+            <RefreshCw className={`h-3.5 w-3.5 ${isRefreshingMetadata ? "animate-spin" : ""}`} />
           </button>
         </div>
 
         {connectionStatus === "connected" ? (
           <div className="px-2">
-            <div className="mb-3 flex items-center gap-2 text-sm text-[#10b981]">
-              <Database className="h-4 w-4" />
-              <span className="font-medium">{activeCatalogSchema}</span>
+            <div className="mb-3 flex items-center justify-between gap-2 text-sm text-[#10b981]">
+              <div className="flex items-center gap-2 truncate">
+                <Database className="h-4 w-4 shrink-0" />
+                <span className="font-medium truncate" title={activeCatalogSchema}>{activeCatalogSchema}</span>
+              </div>
+              {onDisconnectDB && (
+                <button
+                  onClick={onDisconnectDB}
+                  className="text-[10px] font-medium text-red-500/80 hover:text-red-500 transition-colors shrink-0 cursor-pointer"
+                >
+                  Disconnect DB
+                </button>
+              )}
             </div>
             
-            <div className="space-y-1">
+            <div className="space-y-1 max-h-[280px] overflow-y-auto pr-1">
               {schemaTables.length > 0 ? (
-                schemaTables.map((table) => (
-                  <div key={table} className="flex items-center gap-2 rounded px-2 py-1.5 text-sm text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-foreground">
-                    <ChevronRight className="h-3 w-3" />
-                    <span>{table}</span>
-                  </div>
-                ))
+                schemaTables.map((table) => {
+                  const tableName = typeof table === 'string' ? table : table.table_name;
+                  const isExpanded = !!expandedTables[tableName];
+                  const columns = typeof table === 'string' ? [] : table.columns || [];
+
+                  return (
+                    <div key={tableName} className="space-y-0.5">
+                      <button
+                        onClick={() => toggleTable(tableName)}
+                        className="flex w-full items-center gap-2 rounded px-2 py-1 text-left text-sm text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-foreground transition-colors cursor-pointer"
+                      >
+                        {isExpanded ? (
+                          <ChevronDown className="h-3.5 w-3.5 shrink-0 text-sidebar-foreground/40" />
+                        ) : (
+                          <ChevronRight className="h-3.5 w-3.5 shrink-0 text-sidebar-foreground/40" />
+                        )}
+                        <span className="truncate" title={tableName}>{tableName}</span>
+                      </button>
+                      {isExpanded && columns.length > 0 && (
+                        <div className="ml-5 border-l border-sidebar-border/40 pl-2.5 py-0.5 space-y-0.5">
+                          {columns.map((col: any) => (
+                            <div key={col.name} className="flex items-center justify-between text-[11px] py-0.5">
+                              <span className="text-sidebar-foreground/75 truncate font-mono" title={col.name}>
+                                {col.name}
+                              </span>
+                              <span className="text-[10px] text-sidebar-foreground/40 font-mono shrink-0 ml-2">
+                                {col.data_type.toLowerCase()}{col.is_nullable ? "?" : ""}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })
               ) : (
                 <p className="px-2 text-xs text-sidebar-foreground/40">No tables discovered</p>
               )}
@@ -282,20 +350,47 @@ export function ChatSidebar({
               <img src={user.avatar_url || "https://github.com/ghost.png"} alt={user.username} className="h-8 w-8 rounded-full" />
               <span className="text-sm font-medium text-sidebar-foreground">{user.username}</span>
             </div>
-            <button 
-              onClick={onLogout}
-              className="rounded p-1.5 text-xs text-sidebar-foreground/50 hover:text-sidebar-foreground"
-            >
-              Logout
-            </button>
           </div>
           
-          <div className="mt-3 flex items-center justify-between px-2 text-[11px]">
-            <div className="flex items-center gap-1.5">
-              <span className={`h-2 w-2 rounded-full ${connectionStatus === "connected" ? "bg-[#10b981]" : "bg-sidebar-foreground/30"}`} />
-              <span className="text-sidebar-foreground/50">
-                {connectionStatus === "connected" ? "Connected" : "Disconnected"}
-              </span>
+          <div className="mt-3 flex items-center justify-between px-2 text-[11px] relative">
+            <div className="relative group">
+              <button
+                className="flex items-center gap-1.5 rounded px-1.5 py-0.5 hover:bg-sidebar-accent/50 text-sidebar-foreground/50 hover:text-sidebar-foreground transition-all cursor-pointer focus:outline-none select-none"
+              >
+                <span className={`h-2 w-2 rounded-full ${connectionStatus === "connected" ? "bg-[#10b981]" : "bg-red-500 animate-pulse"}`} />
+                <span className="font-semibold text-[11px] tracking-wide">
+                  {connectionStatus === "connected" ? "Connected" : "Disconnected"}
+                </span>
+              </button>
+
+              {/* Popover detailed system status panel */}
+              <div className="absolute bottom-full left-0 mb-2 w-56 rounded-xl border border-white/10 bg-black/95 p-3.5 shadow-2xl backdrop-blur-md opacity-0 pointer-events-none group-hover:opacity-100 group-focus-within:opacity-100 transition-all duration-200 transform translate-y-1 group-hover:translate-y-0 z-50 space-y-2.5">
+                <div className="flex items-center justify-between border-b border-white/5 pb-1.5">
+                  <span className="text-[9px] font-bold uppercase tracking-wider text-slate-400">System Diagnostics</span>
+                  <span className={`h-1.5 w-1.5 rounded-full ${connectionStatus === "connected" ? "bg-[#10b981]" : "bg-red-500 animate-pulse"}`} />
+                </div>
+                
+                <div className="space-y-1.5">
+                  <div className="flex items-center gap-2">
+                    <span className={`h-2 w-2 rounded-full ${!!user ? "bg-[#10b981]" : "bg-red-500"}`} />
+                    <span className="text-[10px] text-slate-300">Authenticated</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className={`h-2 w-2 rounded-full ${connectionStatus === "connected" ? "bg-[#10b981]" : "bg-red-500"}`} />
+                    <span className="text-[10px] text-slate-300">Starburst / Trino Connected</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className={`h-2 w-2 rounded-full ${schemaTables.length > 0 ? "bg-[#10b981]" : "bg-red-500"}`} />
+                    <span className="text-[10px] text-slate-300">Schema Loaded</span>
+                  </div>
+                  <div className="flex items-center gap-2 pt-1.5 border-t border-white/5">
+                    <span className={`h-2 w-2 rounded-full ${connectionStatus === "connected" && schemaTables.length > 0 ? "bg-[#10b981]" : "bg-yellow-500 animate-pulse"}`} />
+                    <span className="text-[10px] text-slate-200 font-semibold">
+                      {connectionStatus === "connected" && schemaTables.length > 0 ? "Live Backend Mode" : "Sandbox Mock Mode"}
+                    </span>
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
         </div>
