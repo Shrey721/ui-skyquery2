@@ -7,13 +7,25 @@ const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL
 const QUERY_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000";
 
 async function fetchWithHandler(url: string, options: RequestInit = {}) {
+  let sessionId = null;
+  if (typeof window !== "undefined") {
+    sessionId = window.localStorage.getItem("skyquery_session_id");
+  }
+
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    ...(options.headers as Record<string, string> || {}),
+  };
+
+  if (sessionId) {
+    headers["Authorization"] = `Bearer ${sessionId}`;
+    headers["X-Session-ID"] = sessionId;
+  }
+
   const response = await fetch(url, {
     credentials: "include",
     ...options,
-    headers: {
-      "Content-Type": "application/json",
-      ...(options.headers || {}),
-    },
+    headers,
   });
 
   const data = await response.json().catch(() => null);
@@ -37,7 +49,7 @@ export async function executeQuery(
   sessionId?: string,
   csvContext?: { name: string; headers: string[]; rows: any[] } | null
 ): Promise<MockResponse> {
-  const body: any = { question };
+  const body: any = { question, session_id: sessionId };
   if (csvContext) {
     body.csvContext = {
       name: csvContext.name,
@@ -46,12 +58,20 @@ export async function executeQuery(
     };
   }
 
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+  };
+
+  const activeSessionId = sessionId || (typeof window !== "undefined" ? window.localStorage.getItem("skyquery_session_id") : null);
+  if (activeSessionId) {
+    headers["Authorization"] = `Bearer ${activeSessionId}`;
+    headers["X-Session-ID"] = activeSessionId;
+  }
+
   const response = await fetch(`${QUERY_BASE_URL}/query`, {
     method: "POST",
     credentials: "include",
-    headers: {
-      "Content-Type": "application/json",
-    },
+    headers,
     body: JSON.stringify(body),
   });
 

@@ -195,25 +195,39 @@ export default function SkyQueryApp() {
 
   // Fetch initial state
   useEffect(() => {
-    // Parse URL parameter "q" at the very start of initial state fetch
+    // 1. Capture and process URL parameters at startup
     const urlParams = new URLSearchParams(window.location.search);
     const sharedQuery = urlParams.get("q");
     if (sharedQuery) {
       sessionStorage.setItem("pending_share_query", sharedQuery);
-      // Clean URL immediately
+    }
+    
+    const urlSessionId = urlParams.get("session_id");
+    if (urlSessionId) {
+      console.log("[Auth Bootstrap] Captured session_id redirect:", urlSessionId);
+      localStorage.setItem("skyquery_session_id", urlSessionId);
+    }
+
+    if (sharedQuery || urlSessionId) {
       window.history.replaceState({}, document.title, window.location.pathname);
     }
 
     async function loadInitialState() {
-      console.log("Checking auth...");
+      console.log("[Auth Bootstrap] Current Frontend URL:", window.location.href);
+      console.log("[Auth Bootstrap] Backend API URL Base:", process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000");
+      console.log("[Auth Bootstrap] Active localStorage session_id:", localStorage.getItem("skyquery_session_id"));
+      
       try {
         const u = await getCurrentUser();
+        console.log("[Auth Bootstrap] auth/me response:", u);
+        
         if (!u) {
-          console.log("Unauthenticated, showing AuthGate");
+          console.log("[Auth Bootstrap] Unauthenticated session. Transitioning to AuthGate.");
           setPhase("auth");
           return;
         }
-        console.log("Authenticated user found", u);
+        
+        console.log("[Auth Bootstrap] Session restored successfully for:", u.username);
         setUser(u);
 
         // Restore user sessions from localStorage
@@ -279,6 +293,7 @@ export default function SkyQueryApp() {
 
   const handleLogout = async () => {
     await logoutUser();
+    localStorage.removeItem("skyquery_session_id");
     setUser(null);
     setConnection(null);
     setSchemaMetadata(null);
@@ -464,11 +479,32 @@ export default function SkyQueryApp() {
             )
           );
         } catch (error: any) {
-          console.error("Backend failed, using mock data:", error);
+          console.error("Backend failed:", error);
           const errorMsg = error?.message || String(error);
-          const mockResponse = pickMockResponse(query);
-          mockResponse.isMockFallback = true;
-          mockResponse.executionError = errorMsg;
+          
+          let responseObj: any;
+          if (errorMsg.includes("401") || errorMsg.toLowerCase().includes("unauthorized") || errorMsg.toLowerCase().includes("expired") || errorMsg.toLowerCase().includes("reconnect") || errorMsg.toLowerCase().includes("auth")) {
+            responseObj = {
+              summary: "Live Copilot session expired or unavailable. Please reconnect authentication.",
+              kpis: [],
+              chartTitle: "Authentication Required",
+              chartBars: [],
+              tableHeaders: [],
+              tableRows: [],
+              sql: "",
+              followUps: [],
+              rowCount: 0,
+              resultType: "invalid",
+              isMockFallback: false,
+              executionError: "Live Copilot session expired or unavailable. Please reconnect authentication."
+            };
+          } else {
+            const mockResponse = pickMockResponse(query);
+            mockResponse.isMockFallback = true;
+            mockResponse.executionError = errorMsg;
+            responseObj = mockResponse;
+          }
+
           setSessions((prev) =>
             prev.map((s) =>
               s.id === sessionId
@@ -476,7 +512,7 @@ export default function SkyQueryApp() {
                   ...s,
                   messages: s.messages.map((m) =>
                     m.id === messageId
-                      ? { ...m, response: mockResponse, isLoading: false }
+                      ? { ...m, response: responseObj, isLoading: false }
                       : m
                   ),
                 }
@@ -585,18 +621,39 @@ export default function SkyQueryApp() {
           )
         );
       } catch (error: any) {
-        console.error("Backend failed, using mock data:", error);
+        console.error("Backend failed:", error);
         const errorMsg = error?.message || String(error);
-        const mockResponse = pickMockResponse(query);
-        mockResponse.isMockFallback = true;
-        mockResponse.executionError = errorMsg;
+        
+        let responseObj: any;
+        if (errorMsg.includes("401") || errorMsg.toLowerCase().includes("unauthorized") || errorMsg.toLowerCase().includes("expired") || errorMsg.toLowerCase().includes("reconnect") || errorMsg.toLowerCase().includes("auth")) {
+          responseObj = {
+            summary: "Live Copilot session expired or unavailable. Please reconnect authentication.",
+            kpis: [],
+            chartTitle: "Authentication Required",
+            chartBars: [],
+            tableHeaders: [],
+            tableRows: [],
+            sql: "",
+            followUps: [],
+            rowCount: 0,
+            resultType: "invalid",
+            isMockFallback: false,
+            executionError: "Live Copilot session expired or unavailable. Please reconnect authentication."
+          };
+        } else {
+          const mockResponse = pickMockResponse(query);
+          mockResponse.isMockFallback = true;
+          mockResponse.executionError = errorMsg;
+          responseObj = mockResponse;
+        }
+
         setSessions((prev) =>
           prev.map((s) =>
             s.id === sessionId
               ? {
                   ...s,
                   messages: s.messages.map((m) =>
-                    m.id === messageId ? { ...m, response: mockResponse, isLoading: false } : m
+                    m.id === messageId ? { ...m, response: responseObj, isLoading: false } : m
                   ),
                 }
               : s

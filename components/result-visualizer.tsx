@@ -36,13 +36,13 @@ interface ResultVisualizerProps {
 }
 
 interface InferredViz {
-  type: "stat" | "line" | "bar" | "scatter" | "heatmap" | "geo" | "fallback"
+  type: "stat" | "line" | "bar" | "scatter" | "heatmap" | "geo" | "list" | "fallback"
   xAxisKey?: string
   yAxisKeys?: string[]
   subtitle?: string
 }
 
-type VizType = "stat" | "line" | "bar" | "scatter" | "heatmap" | "geo";
+type VizType = "stat" | "line" | "bar" | "scatter" | "heatmap" | "geo" | "list";
 
 // Map mock color keys to theme colors
 function getThemeColor(colorKey: string): string {
@@ -258,6 +258,15 @@ export function inferVisualization(headers: string[], rows: any[]): InferredViz 
     }
   }
 
+  // Selector Rule 7: Categorical Columns with No Numeric Measures -> List/Card view
+  if (categoricalCols.length > 0) {
+    return {
+      type: "list",
+      xAxisKey: categoricalCols[0],
+      subtitle: `Displaying distinct values for ${categoricalCols[0]}`
+    }
+  }
+
   return {
     type: "fallback",
     subtitle: "This dataset could not be automatically converted into a chart. Please view the 'Table' tab to inspect the raw records."
@@ -372,6 +381,11 @@ export function getCompatibleVisualizations(headers: string[], rows: any[]): Viz
   // Bar check: categorical + numeric
   if ((categoricalCols.length > 0 || headers.filter(h => colTypes[h] !== "numeric").length > 0) && numericCols.length > 0) {
     list.push("bar")
+  }
+
+  // List/Card view compatibility check
+  if (categoricalCols.length > 0) {
+    list.push("list")
   }
 
   return list
@@ -672,6 +686,7 @@ export function ResultVisualizer({
     { type: "heatmap", label: "Heatmap" },
     { type: "geo", label: "Geo" },
     { type: "stat", label: "Stat" },
+    { type: "list", label: "List" },
   ]
 
   if (!mounted) {
@@ -1075,6 +1090,49 @@ export function ResultVisualizer({
                 )}
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* 7. DISTINCT VALUES LIST/CARD VIEW */}
+      {renderType === "list" && activeVizKeys.xAxisKey && (
+        <div className="space-y-4">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-1.5">
+              <Compass className="h-4 w-4 text-primary animate-spin-slow" />
+              <span className="text-xs font-semibold text-foreground/80 tracking-wide uppercase">
+                {finalTitle} (Distinct Values)
+              </span>
+            </div>
+            <span className="text-[10px] text-muted-foreground">
+              Found {data.length} distinct item{data.length !== 1 ? "s" : ""}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3 max-h-72 overflow-y-auto pr-1 custom-scrollbar">
+            {data.map((row, idx) => {
+              const value = row[activeVizKeys.xAxisKey!];
+              if (value === undefined || value === null || value === "") return null;
+              return (
+                <motion.div
+                  key={`${value}-${idx}`}
+                  className="rounded-xl border border-border/40 bg-[#0c0a09]/30 m-0.5 p-4 shadow-sm backdrop-blur-sm transition-all hover:border-primary/30 hover:bg-[#0c0a09]/50 flex items-center gap-3"
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.2, delay: Math.min(idx * 0.03, 0.5) }}
+                >
+                  <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary/10 text-xs font-bold text-primary border border-primary/20">
+                    {idx + 1}
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <p className="text-[10px] font-medium text-muted-foreground uppercase tracking-wider">Distinct Entry</p>
+                    <p className="text-sm font-bold text-foreground truncate mt-0.5" title={String(value)}>
+                      {String(value)}
+                    </p>
+                  </div>
+                </motion.div>
+              );
+            })}
           </div>
         </div>
       )}
