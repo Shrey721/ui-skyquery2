@@ -133,7 +133,7 @@ export function ChatSidebar({
       initial={{ x: -300, opacity: 0 }}
       animate={{ x: isOpen ? 0 : -300, opacity: isOpen ? 1 : 0 }}
       transition={{ type: "spring", damping: 26, stiffness: 200 }}
-      className="fixed left-0 top-0 z-30 flex h-screen w-72 flex-col border-r border-border bg-sidebar/95 backdrop-blur-xl"
+      className="fixed left-0 top-0 z-30 flex h-screen w-72 flex-col border-r border-border bg-sidebar/95 backdrop-blur-xl shadow-lg shadow-black/5"
       aria-label="Chat history sidebar"
     >
       {/* Header */}
@@ -363,29 +363,28 @@ export function ChatSidebar({
                 </span>
               </button>
 
-              {/* Popover detailed system status panel */}
-              <div className="absolute bottom-full left-0 mb-2 w-56 rounded-xl border border-white/10 bg-black/95 p-3.5 shadow-2xl backdrop-blur-md opacity-0 pointer-events-none group-hover:opacity-100 group-focus-within:opacity-100 transition-all duration-200 transform translate-y-1 group-hover:translate-y-0 z-50 space-y-2.5">
-                <div className="flex items-center justify-between border-b border-white/5 pb-1.5">
-                  <span className="text-[9px] font-bold uppercase tracking-wider text-slate-400">System Diagnostics</span>
+              <div className="absolute bottom-full left-0 mb-2 w-56 rounded-xl border border-border bg-popover/95 p-3.5 shadow-2xl backdrop-blur-md opacity-0 pointer-events-none group-hover:opacity-100 group-focus-within:opacity-100 transition-all duration-200 transform translate-y-1 group-hover:translate-y-0 z-50 space-y-2.5">
+                <div className="flex items-center justify-between border-b border-border/50 pb-1.5">
+                  <span className="text-[9px] font-bold uppercase tracking-wider text-muted-foreground">System Diagnostics</span>
                   <span className={`h-1.5 w-1.5 rounded-full ${connectionStatus === "connected" ? "bg-[#10b981]" : "bg-red-500 animate-pulse"}`} />
                 </div>
                 
                 <div className="space-y-1.5">
                   <div className="flex items-center gap-2">
                     <span className={`h-2 w-2 rounded-full ${!!user ? "bg-[#10b981]" : "bg-red-500"}`} />
-                    <span className="text-[10px] text-slate-300">Authenticated</span>
+                    <span className="text-[10px] text-muted-foreground">Authenticated</span>
                   </div>
                   <div className="flex items-center gap-2">
                     <span className={`h-2 w-2 rounded-full ${connectionStatus === "connected" ? "bg-[#10b981]" : "bg-red-500"}`} />
-                    <span className="text-[10px] text-slate-300">Starburst / Trino Connected</span>
+                    <span className="text-[10px] text-muted-foreground">Starburst / Trino Connected</span>
                   </div>
                   <div className="flex items-center gap-2">
                     <span className={`h-2 w-2 rounded-full ${schemaTables.length > 0 ? "bg-[#10b981]" : "bg-red-500"}`} />
-                    <span className="text-[10px] text-slate-300">Schema Loaded</span>
+                    <span className="text-[10px] text-muted-foreground">Schema Loaded</span>
                   </div>
-                  <div className="flex items-center gap-2 pt-1.5 border-t border-white/5">
+                  <div className="flex items-center gap-2 pt-1.5 border-t border-border/50">
                     <span className={`h-2 w-2 rounded-full ${connectionStatus === "connected" && schemaTables.length > 0 ? "bg-[#10b981]" : "bg-yellow-500 animate-pulse"}`} />
-                    <span className="text-[10px] text-slate-200 font-semibold">
+                    <span className="text-[10px] text-foreground font-semibold">
                       {connectionStatus === "connected" && schemaTables.length > 0 ? "Live Backend Mode" : "Sandbox Mock Mode"}
                     </span>
                   </div>

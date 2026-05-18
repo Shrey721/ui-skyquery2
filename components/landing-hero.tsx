@@ -251,9 +251,18 @@ export function LandingHero({
         @keyframes rotateGlow {
           from { --glow-angle: 0deg; }
           to { --glow-angle: 360deg; }
-        }
         .search-glow-ring {
           animation: rotateGlow 3s linear infinite;
+          background: conic-gradient(
+            from var(--glow-angle),
+            var(--chart-1) 0%,
+            var(--chart-2) 25%,
+            var(--chart-3) 50%,
+            var(--chart-2) 75%,
+            var(--chart-1) 100%
+          );
+        }
+        .dark .search-glow-ring {
           background: conic-gradient(
             from var(--glow-angle),
             #22d3ee 0%,
@@ -285,7 +294,7 @@ export function LandingHero({
         <span
           className="bg-clip-text text-transparent"
           style={{
-            backgroundImage: `linear-gradient(${gradientAngle}deg, #22d3ee ${cyanStop}%, #a855f7 ${purpleStop}%)`,
+            backgroundImage: `linear-gradient(${gradientAngle}deg, var(--chart-1) ${cyanStop}%, var(--chart-2) ${purpleStop}%)`,
             transition: "background-image 0.3s ease",
           }}
         >
@@ -301,7 +310,7 @@ export function LandingHero({
         <span
           className="bg-clip-text text-transparent"
           style={{
-            backgroundImage: `linear-gradient(${gradientAngle}deg, var(--foreground) 0%, #a855f7 ${enterpriseMid}%, var(--foreground) 100%)`,
+            backgroundImage: `linear-gradient(${gradientAngle}deg, var(--foreground) 0%, var(--chart-2) ${enterpriseMid}%, var(--foreground) 100%)`,
             transition: "background-image 0.3s ease",
           }}
         >
@@ -310,7 +319,7 @@ export function LandingHero({
       </motion.h1>
 
       <motion.p
-        className="mb-10 text-center text-lg text-slate-300 md:text-xl"
+        className="mb-10 text-center text-lg text-muted-foreground md:text-xl"
         initial={{ opacity: 0, y: 20 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.8, delay: 0.4 }}
@@ -331,12 +340,12 @@ export function LandingHero({
         {attachedCSV && (
           <div className="flex items-center gap-2 self-start rounded-full border border-primary/35 bg-primary/10 px-3.5 py-1 text-xs text-primary backdrop-blur-md animate-in fade-in slide-in-from-bottom-2 duration-200">
             <Paperclip className="h-3.5 w-3.5 shrink-0" />
-            <span className="truncate max-w-[200px] font-medium text-slate-100">{attachedCSV.name}</span>
-            <span className="text-[10px] text-slate-400">({attachedCSV.rows.length} rows)</span>
+            <span className="truncate max-w-[200px] font-medium text-foreground">{attachedCSV.name}</span>
+            <span className="text-[10px] text-muted-foreground">({attachedCSV.rows.length} rows)</span>
             <button
               type="button"
               onClick={() => setAttachedCSV(null)}
-              className="ml-1 rounded-full p-0.5 hover:bg-primary/20 transition-colors cursor-pointer text-slate-400 hover:text-slate-100"
+              className="ml-1 rounded-full p-0.5 hover:bg-primary/20 transition-colors cursor-pointer text-muted-foreground hover:text-foreground"
             >
               <X className="h-3 w-3" />
             </button>
@@ -384,7 +393,7 @@ export function LandingHero({
             />
             
             <label className="mr-2 flex h-9 w-9 items-center justify-center rounded-full text-muted-foreground hover:bg-secondary hover:text-foreground cursor-pointer transition-colors" title="Attach CSV File">
-              <Paperclip className="h-4 w-4 text-slate-300" />
+              <Paperclip className="h-4 w-4 text-muted-foreground" />
               <input
                 type="file"
                 accept=".csv"
@@ -421,7 +430,7 @@ export function LandingHero({
                 <motion.button
                   key={suggestion}
                   onClick={() => handleSuggestionClick(suggestion)}
-                  className="group flex items-center gap-1.5 rounded-full border border-border/30 bg-secondary/30 px-4 py-2 text-sm text-slate-300 hover:text-white transition-all hover:border-primary/30 hover:bg-secondary/50"
+                  className="group flex items-center gap-1.5 rounded-full border border-border/30 bg-secondary/30 px-4 py-2 text-sm text-muted-foreground hover:text-foreground transition-all hover:border-primary/30 hover:bg-secondary/50"
                   initial={{ opacity: 0, y: 6 }}
                   animate={{ opacity: 1, y: 0 }}
                   transition={{ duration: 0.3, delay: i * 0.08 }}
@@ -443,7 +452,7 @@ export function LandingHero({
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.5, delay: 0.8 }}
         >
-          <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+          <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
             Continue Recent Analysis
           </h4>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -457,7 +466,7 @@ export function LandingHero({
                 >
                   <div className="flex flex-col gap-0.5 truncate pr-2">
                     <span className="font-medium text-foreground truncate">{title}</span>
-                    <span className="text-[10px] text-slate-400">
+                    <span className="text-[10px] text-muted-foreground">
                       {s.messages.length} queries &#183; {new Date(s.createdAt).toLocaleDateString()}
                     </span>
                   </div>
@@ -471,7 +480,7 @@ export function LandingHero({
 
       {/* Subtle bottom helper text */}
       <motion.p
-        className="absolute bottom-8 text-center text-xs text-slate-500/60"
+        className="absolute bottom-8 text-center text-xs text-muted-foreground/60"
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
         transition={{ duration: 1, delay: 1.5 }}

@@ -35,7 +35,7 @@ export function AuthGate({ onLogin }: { onLogin: () => void }) {
           href="https://github.com/logout" 
           target="_blank" 
           rel="noopener noreferrer"
-          className="mt-6 block text-xs text-white/80 underline hover:text-white transition-colors"
+          className="mt-6 block text-xs text-muted-foreground underline hover:text-foreground transition-colors"
         >
           Use a different GitHub account
         </a>

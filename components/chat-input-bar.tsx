@@ -74,12 +74,12 @@ export function ChatInputBar({ onSubmit, isLoading = false }: ChatInputBarProps)
         {attachedCSV && (
           <div className="flex items-center gap-2 self-start rounded-full border border-primary/35 bg-primary/10 px-3 py-1 text-xs text-primary backdrop-blur-md animate-in fade-in slide-in-from-bottom-2 duration-200">
             <Paperclip className="h-3.5 w-3.5 shrink-0" />
-            <span className="truncate max-w-[200px] font-medium text-slate-100">{attachedCSV.name}</span>
-            <span className="text-[10px] text-slate-400">({attachedCSV.rows.length} rows)</span>
+            <span className="truncate max-w-[200px] font-medium text-foreground">{attachedCSV.name}</span>
+            <span className="text-[10px] text-muted-foreground">({attachedCSV.rows.length} rows)</span>
             <button
               type="button"
               onClick={() => setAttachedCSV(null)}
-              className="ml-1 rounded-full p-0.5 hover:bg-primary/20 transition-colors cursor-pointer text-slate-400 hover:text-slate-100"
+              className="ml-1 rounded-full p-0.5 hover:bg-primary/20 transition-colors cursor-pointer text-muted-foreground hover:text-foreground"
             >
               <X className="h-3 w-3" />
             </button>
@@ -95,14 +95,14 @@ export function ChatInputBar({ onSubmit, isLoading = false }: ChatInputBarProps)
               animate={{ opacity: 0.5 }}
               exit={{ opacity: 0 }}
               style={{
-                background: "linear-gradient(90deg, rgba(34,211,238,0.15), rgba(168,85,247,0.1), rgba(34,211,238,0.15))",
+                background: "linear-gradient(90deg, color-mix(in srgb, var(--chart-1) 15%, transparent), color-mix(in srgb, var(--chart-2) 10%, transparent), color-mix(in srgb, var(--chart-1) 15%, transparent))",
                 filter: "blur(1px)",
               }}
             />
           )}
           <div className="relative flex w-full items-center rounded-xl border border-border/40 bg-secondary/50 backdrop-blur-sm transition-colors focus-within:border-primary/20">
             <label className="ml-2 flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground hover:bg-secondary/60 hover:text-foreground cursor-pointer transition-colors shrink-0" title="Attach CSV File">
-              <Paperclip className="h-4 w-4 text-slate-300" />
+              <Paperclip className="h-4 w-4 text-muted-foreground" />
               <input
                 type="file"
                 accept=".csv"
@@ -134,7 +134,7 @@ export function ChatInputBar({ onSubmit, isLoading = false }: ChatInputBarProps)
           </div>
         </div>
       </form>
-      <p className="mx-auto mt-2 max-w-3xl text-center text-[11px] text-slate-400/50 font-normal select-none">
+      <p className="mx-auto mt-2 max-w-3xl text-center text-[11px] text-muted-foreground/50 font-normal select-none">
         SkyQuery may generate incorrect SQL. Always verify results.
       </p>
     </motion.div>

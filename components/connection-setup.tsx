@@ -78,18 +78,18 @@ export function ConnectionSetup({ initialConnection, onTest, onConnect, onComple
       exit={{ opacity: 0 }}
     >
       <motion.div 
-        className="w-full max-w-lg rounded-xl border border-white/10 bg-[#121214] p-8 shadow-2xl backdrop-blur-2xl"
+        className="w-full max-w-lg rounded-xl border border-border/50 bg-card p-8 shadow-2xl backdrop-blur-2xl"
         initial={{ y: 20, opacity: 0 }}
         animate={{ y: 0, opacity: 1 }}
         transition={{ duration: 0.4 }}
       >
         {/* Header */}
-        <div className="mb-8 flex items-center justify-between border-b border-white/5 pb-4">
+        <div className="mb-8 flex items-center justify-between border-b border-border/20 pb-4">
           <div className="flex items-center gap-3">
             <Database className="h-5 w-5 text-[#00a381]" />
-            <h2 className="text-lg font-semibold tracking-wide text-white">Starburst / Trino Connection</h2>
+            <h2 className="text-lg font-semibold tracking-wide text-foreground">Starburst / Trino Connection</h2>
           </div>
-          <button className="text-white/40 hover:text-white transition-colors">
+          <button className="text-muted-foreground hover:text-foreground transition-colors">
             <X className="h-5 w-5" />
           </button>
         </div>
@@ -98,44 +98,44 @@ export function ConnectionSetup({ initialConnection, onTest, onConnect, onComple
         <div className="space-y-5">
           <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
             <div className="space-y-2">
-              <label className="text-[11px] font-semibold uppercase tracking-wider text-white/50">Host</label>
+              <label className="text-[11px] font-semibold uppercase tracking-wider text-border/200">Host</label>
               <input 
                 type="text" 
                 value={host} 
                 onChange={handleInputChange(setHost)} 
-                className="w-full rounded-lg border border-white/10 bg-white/[0.03] px-3.5 py-2.5 text-sm text-white placeholder-white/20 focus:border-[#00a381] focus:bg-white/[0.05] focus:outline-none transition-colors" 
+                className="w-full rounded-lg border border-border/50 bg-secondary/30 px-3.5 py-2.5 text-sm text-foreground placeholder-muted-foreground/50 focus:border-[#00a381] focus:bg-secondary/50 focus:outline-none transition-colors" 
                 placeholder="localhost" 
               />
             </div>
             <div className="space-y-2">
-              <label className="text-[11px] font-semibold uppercase tracking-wider text-white/50">Port</label>
+              <label className="text-[11px] font-semibold uppercase tracking-wider text-border/200">Port</label>
               <input 
                 type="number" 
                 value={port} 
                 onChange={handleInputChange(setPort)} 
-                className="w-full rounded-lg border border-white/10 bg-white/[0.03] px-3.5 py-2.5 text-sm text-white focus:border-[#00a381] focus:bg-white/[0.05] focus:outline-none transition-colors" 
+                className="w-full rounded-lg border border-border/50 bg-secondary/30 px-3.5 py-2.5 text-sm text-foreground focus:border-[#00a381] focus:bg-secondary/50 focus:outline-none transition-colors" 
               />
             </div>
           </div>
 
           <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
             <div className="space-y-2">
-              <label className="text-[11px] font-semibold uppercase tracking-wider text-white/50">Catalog</label>
+              <label className="text-[11px] font-semibold uppercase tracking-wider text-border/200">Catalog</label>
               <input 
                 type="text" 
                 value={catalog} 
                 onChange={handleInputChange(setCatalog)} 
-                className="w-full rounded-lg border border-white/10 bg-white/[0.03] px-3.5 py-2.5 text-sm text-white placeholder-white/20 focus:border-[#00a381] focus:bg-white/[0.05] focus:outline-none transition-colors" 
+                className="w-full rounded-lg border border-border/50 bg-secondary/30 px-3.5 py-2.5 text-sm text-foreground placeholder-muted-foreground/50 focus:border-[#00a381] focus:bg-secondary/50 focus:outline-none transition-colors" 
                 placeholder="aviation" 
               />
             </div>
             <div className="space-y-2">
-              <label className="text-[11px] font-semibold uppercase tracking-wider text-white/50">Schema</label>
+              <label className="text-[11px] font-semibold uppercase tracking-wider text-border/200">Schema</label>
               <input 
                 type="text" 
                 value={schema} 
                 onChange={handleInputChange(setSchema)} 
-                className="w-full rounded-lg border border-white/10 bg-white/[0.03] px-3.5 py-2.5 text-sm text-white placeholder-white/20 focus:border-[#00a381] focus:bg-white/[0.05] focus:outline-none transition-colors" 
+                className="w-full rounded-lg border border-border/50 bg-secondary/30 px-3.5 py-2.5 text-sm text-foreground placeholder-muted-foreground/50 focus:border-[#00a381] focus:bg-secondary/50 focus:outline-none transition-colors" 
                 placeholder="public" 
               />
             </div>
@@ -143,37 +143,37 @@ export function ConnectionSetup({ initialConnection, onTest, onConnect, onComple
 
           <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
             <div className="space-y-2">
-              <label className="text-[11px] font-semibold uppercase tracking-wider text-white/50">Username</label>
+              <label className="text-[11px] font-semibold uppercase tracking-wider text-border/200">Username</label>
               <input 
                 type="text" 
                 value={username} 
                 onChange={handleInputChange(setUsername)} 
-                className="w-full rounded-lg border border-white/10 bg-white/[0.03] px-3.5 py-2.5 text-sm text-white placeholder-white/20 focus:border-[#00a381] focus:bg-white/[0.05] focus:outline-none transition-colors" 
+                className="w-full rounded-lg border border-border/50 bg-secondary/30 px-3.5 py-2.5 text-sm text-foreground placeholder-muted-foreground/50 focus:border-[#00a381] focus:bg-secondary/50 focus:outline-none transition-colors" 
                 placeholder="trino" 
               />
             </div>
             <div className="space-y-2">
               <div className="flex items-baseline justify-between">
-                <label className="text-[11px] font-semibold uppercase tracking-wider text-white/50">Password / Token</label>
-                <span className="text-[10px] text-white/30 lowercase">optional</span>
+                <label className="text-[11px] font-semibold uppercase tracking-wider text-border/200">Password / Token</label>
+                <span className="text-[10px] text-muted-foreground/80 lowercase">optional</span>
               </div>
               <input 
                 type="password" 
                 value={password} 
                 onChange={handleInputChange(setPassword)} 
-                className="w-full rounded-lg border border-white/10 bg-white/[0.03] px-3.5 py-2.5 text-sm text-white focus:border-[#00a381] focus:bg-white/[0.05] focus:outline-none transition-colors" 
+                className="w-full rounded-lg border border-border/50 bg-secondary/30 px-3.5 py-2.5 text-sm text-foreground focus:border-[#00a381] focus:bg-secondary/50 focus:outline-none transition-colors" 
               />
             </div>
           </div>
 
           {/* SSL Checkbox */}
           <div className="pt-2">
-            <label className="flex items-center gap-3 cursor-pointer group text-sm text-white/70 hover:text-white select-none">
+            <label className="flex items-center gap-3 cursor-pointer group text-sm text-muted-foreground hover:text-foreground select-none">
               <input 
                 type="checkbox" 
                 checked={ssl} 
                 onChange={handleInputChange(setSsl)} 
-                className="h-3.5 w-3.5 rounded border-white/20 bg-white/[0.03] text-[#00a381] focus:ring-[#00a381] focus:ring-offset-0 focus:outline-none cursor-pointer transition-colors" 
+                className="h-3.5 w-3.5 rounded border-muted-foreground/50 bg-secondary/30 text-[#00a381] focus:ring-[#00a381] focus:ring-offset-0 focus:outline-none cursor-pointer transition-colors" 
               />
               Use SSL / TLS
             </label>
@@ -188,7 +188,7 @@ export function ConnectionSetup({ initialConnection, onTest, onConnect, onComple
                 ? "bg-red-500/10 border-red-500/20 text-red-400" 
                 : status === "success" 
                   ? "bg-[#00a381]/10 border-[#00a381]/20 text-[#00a381]" 
-                  : "bg-white/[0.03] border-white/10 text-white/70"
+                  : "bg-secondary/30 border-border/50 text-muted-foreground"
             }`}
             initial={{ opacity: 0, y: -10 }}
             animate={{ opacity: 1, y: 0 }}
@@ -205,18 +205,18 @@ export function ConnectionSetup({ initialConnection, onTest, onConnect, onComple
         )}
 
         {/* Footer Actions */}
-        <div className="mt-8 flex justify-end gap-4 border-t border-white/5 pt-6">
+        <div className="mt-8 flex justify-end gap-4 border-t border-border/20 pt-6">
           <button 
             onClick={handleTest} 
             disabled={status === "testing"} 
-            className="rounded-lg border border-white/20 bg-transparent px-5 py-2.5 text-sm font-medium text-white hover:bg-white/[0.05] disabled:opacity-40 disabled:hover:bg-transparent transition-colors focus:outline-none"
+            className="rounded-lg border border-muted-foreground/50 bg-transparent px-5 py-2.5 text-sm font-medium text-foreground hover:bg-secondary/50 disabled:opacity-40 disabled:hover:bg-transparent transition-colors focus:outline-none"
           >
             Test Connection
           </button>
           <button 
             onClick={handleSaveAndDiscover} 
             disabled={!isTested || status === "testing"} 
-            className="rounded-lg bg-[#00a381] px-5 py-2.5 text-sm font-medium text-white hover:bg-[#008f70] disabled:bg-white/[0.08] disabled:text-white/20 transition-colors focus:outline-none"
+            className="rounded-lg bg-[#00a381] px-5 py-2.5 text-sm font-medium text-foreground hover:bg-[#008f70] disabled:bg-secondary/80 disabled:text-muted-foreground/50 transition-colors focus:outline-none"
           >
             Connect & Save
           </button>

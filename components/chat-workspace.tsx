@@ -66,7 +66,7 @@ function InlineLoader() {
 
   return (
     <motion.div
-      className="flex items-center gap-3 py-4 text-slate-300 font-medium"
+      className="flex items-center gap-3 py-4 text-muted-foreground font-medium"
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
     >
@@ -667,14 +667,14 @@ function MessageResult({
           <AlertTriangle className="h-5 w-5" />
         </div>
         <div className="space-y-1">
-          <h3 className="text-sm font-semibold text-slate-200">I couldn’t understand this query</h3>
-          <p className="text-xs text-slate-400/85 max-w-md mx-auto leading-relaxed">
+          <h3 className="text-sm font-semibold text-foreground">I couldn’t understand this query</h3>
+          <p className="text-xs text-muted-foreground/85 max-w-md mx-auto leading-relaxed">
             Try asking about flights, airports, weather, or radar tracks.
           </p>
         </div>
         
         <div className="pt-4 border-t border-border/20">
-          <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-2 select-none">Suggested Prompts</p>
+          <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground mb-2 select-none">Suggested Prompts</p>
           <div className="flex flex-col gap-2 max-w-sm mx-auto">
             {[
               "Show flights grouped by status",
@@ -684,7 +684,7 @@ function MessageResult({
               <button
                 key={f}
                 onClick={() => onFollowUp(f)}
-                className="w-full text-left rounded-lg border border-border/40 bg-secondary/20 hover:bg-secondary/40 hover:border-primary/20 px-3.5 py-2.5 text-xs text-slate-300 transition-all cursor-pointer flex items-center justify-between"
+                className="w-full text-left rounded-lg border border-border/40 bg-secondary/20 hover:bg-secondary/40 hover:border-primary/20 px-3.5 py-2.5 text-xs text-muted-foreground transition-all cursor-pointer flex items-center justify-between"
               >
                 <span>{f}</span>
                 <span className="text-[10px] text-primary/70">Ask →</span>
@@ -700,7 +700,7 @@ function MessageResult({
     <div className="space-y-4">
       {/* Summary text */}
       <motion.p
-        className="text-sm leading-relaxed font-semibold text-slate-100 bg-primary/[0.03] border-l-2 border-primary/50 pl-3.5 py-1.5 rounded-r-lg"
+        className="text-sm leading-relaxed font-semibold text-foreground bg-primary/[0.03] border-l-2 border-primary/50 pl-3.5 py-1.5 rounded-r-lg"
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
         transition={{ duration: 0.3 }}
@@ -709,7 +709,7 @@ function MessageResult({
       </motion.p>
 
       {response.executionError && (
-        <div className="rounded-xl border border-yellow-500/20 bg-yellow-500/5 p-3.5 text-xs text-slate-300 backdrop-blur-sm space-y-2 animate-in fade-in slide-in-from-top-1 duration-200">
+        <div className="rounded-xl border border-yellow-500/20 bg-yellow-500/5 p-3.5 text-xs text-muted-foreground backdrop-blur-sm space-y-2 animate-in fade-in slide-in-from-top-1 duration-200">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 font-semibold text-yellow-500">
               <span className="h-2 w-2 rounded-full bg-yellow-500 animate-pulse" />
@@ -723,7 +723,7 @@ function MessageResult({
               {showDiagnostics ? "Hide Technical Details" : "Show Diagnostics"}
             </button>
           </div>
-          <p className="text-slate-400 leading-relaxed">
+          <p className="text-muted-foreground leading-relaxed">
             The query could not be executed directly on the live Starburst backend. SkyQuery successfully engaged the secure sandbox engine to simulate and present high-fidelity query analysis.
           </p>
           {showDiagnostics && (
@@ -736,24 +736,24 @@ function MessageResult({
 
       {rowsToUse.length === 0 ? (
         <div className="rounded-xl border border-border/30 bg-[#0c0a09]/30 p-6 text-center space-y-4 backdrop-blur-sm animate-in fade-in duration-200">
-          <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-full bg-secondary/50 text-slate-400">
+          <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-full bg-secondary/50 text-muted-foreground">
             <Search className="h-5 w-5" />
           </div>
           <div className="space-y-1">
-            <h3 className="text-sm font-semibold text-slate-200">No matching data found</h3>
-            <p className="text-xs text-slate-400/80 max-w-md mx-auto leading-relaxed">
+            <h3 className="text-sm font-semibold text-foreground">No matching data found</h3>
+            <p className="text-xs text-muted-foreground/80 max-w-md mx-auto leading-relaxed">
               Your query executed successfully, but no records matched your filter criteria in the database.
             </p>
           </div>
           
           <div className="pt-2">
-            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-2">Suggested Follow-ups</p>
+            <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground mb-2">Suggested Follow-ups</p>
             <div className="flex flex-wrap justify-center gap-2">
               {relaxedFollowUps.map((f) => (
                 <button
                   key={f}
                   onClick={() => onFollowUp(f)}
-                  className="rounded-full border border-border/40 bg-secondary/35 hover:bg-secondary/70 hover:border-primary/20 px-3.5 py-1.5 text-xs text-slate-300 transition-all cursor-pointer"
+                  className="rounded-full border border-border/40 bg-secondary/35 hover:bg-secondary/70 hover:border-primary/20 px-3.5 py-1.5 text-xs text-muted-foreground transition-all cursor-pointer"
                 >
                   {f}
                 </button>
@@ -922,13 +922,13 @@ function MessageResult({
                         setTimeout(() => setCopiedSql(false), 2000);
                       }
                     }}
-                    className="absolute right-3 top-3 rounded-lg border border-border/40 bg-secondary/80 p-1.5 text-slate-200 transition-all hover:bg-secondary cursor-pointer hover:border-primary/40 hover:text-white opacity-50 hover:opacity-100"
+                    className="absolute right-3 top-3 rounded-lg border border-border/40 bg-secondary/80 p-1.5 text-foreground transition-all hover:bg-secondary cursor-pointer hover:border-primary/40 hover:text-white opacity-50 hover:opacity-100"
                     title={copiedSql ? "Copied!" : "Copy SQL"}
                   >
                     {copiedSql ? (
                       <Check className="h-3.5 w-3.5 text-emerald-400 animate-in zoom-in-50 duration-150" />
                     ) : (
-                      <Copy className="h-3.5 w-3.5 text-slate-300" />
+                      <Copy className="h-3.5 w-3.5 text-muted-foreground" />
                     )}
                   </button>
                 </div>
@@ -936,15 +936,15 @@ function MessageResult({
 
               {activeTab === "export" && (
                 <div className="flex flex-col items-center gap-3 py-6 text-center">
-                  <Download className="h-8 w-8 text-slate-400" />
-                  <p className="text-sm text-slate-300 font-medium">
+                  <Download className="h-8 w-8 text-muted-foreground" />
+                  <p className="text-sm text-muted-foreground font-medium">
                     Export Options
                   </p>
                   <div className="flex flex-wrap justify-center gap-2">
                     <button
                       onClick={handleExportCSV}
                       disabled={rowsToUse.length === 0}
-                      className="rounded-lg border border-border/40 bg-secondary/40 px-4 py-1.5 text-xs text-slate-200 transition-colors hover:border-primary/30 hover:text-foreground cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                      className="rounded-lg border border-border/40 bg-secondary/40 px-4 py-1.5 text-xs text-foreground transition-colors hover:border-primary/30 hover:text-foreground cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                       title={rowsToUse.length === 0 ? "No data to export" : "Export as CSV"}
                     >
                       CSV
@@ -952,7 +952,7 @@ function MessageResult({
                     <button
                       onClick={handleExportJSON}
                       disabled={rowsToUse.length === 0}
-                      className="rounded-lg border border-border/40 bg-secondary/40 px-4 py-1.5 text-xs text-slate-200 transition-colors hover:border-primary/30 hover:text-foreground cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                      className="rounded-lg border border-border/40 bg-secondary/40 px-4 py-1.5 text-xs text-foreground transition-colors hover:border-primary/30 hover:text-foreground cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                       title={rowsToUse.length === 0 ? "No data to export" : "Export as JSON"}
                     >
                       JSON
@@ -960,14 +960,14 @@ function MessageResult({
                     <button
                       onClick={handleExportPNG}
                       disabled={response.resultType !== "chart" || rowsToUse.length === 0}
-                      className="rounded-lg border border-border/40 bg-secondary/40 px-4 py-1.5 text-xs text-slate-200 transition-colors hover:border-primary/30 hover:text-foreground cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                      className="rounded-lg border border-border/40 bg-secondary/40 px-4 py-1.5 text-xs text-foreground transition-colors hover:border-primary/30 hover:text-foreground cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                       title={rowsToUse.length === 0 ? "No chart to export" : response.resultType === "chart" ? "Export chart as PNG" : "No active chart to export"}
                     >
                       Chart (PNG)
                     </button>
                     <button
                       onClick={() => alert("Parquet download is optimized for direct download from Starburst / Trino catalogs. CSV and JSON exports are fully processed online.")}
-                      className="rounded-lg border border-border/40 bg-secondary/40 px-4 py-1.5 text-xs text-slate-200 transition-colors hover:border-primary/30 hover:text-foreground cursor-pointer"
+                      className="rounded-lg border border-border/40 bg-secondary/40 px-4 py-1.5 text-xs text-foreground transition-colors hover:border-primary/30 hover:text-foreground cursor-pointer"
                     >
                       Parquet
                     </button>
@@ -989,16 +989,16 @@ function MessageResult({
 
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
                   <div className="space-y-1 bg-secondary/10 rounded-lg p-3 border border-border/10">
-                    <span className="font-semibold text-slate-100 block">Key Insight</span>
-                    <p className="text-slate-300 leading-relaxed">{insightData.keyInsight}</p>
+                    <span className="font-semibold text-foreground block">Key Insight</span>
+                    <p className="text-muted-foreground leading-relaxed">{insightData.keyInsight}</p>
                   </div>
                   <div className="space-y-1 bg-secondary/10 rounded-lg p-3 border border-border/10">
-                    <span className="font-semibold text-slate-100 block">Possible Reason</span>
-                    <p className="text-slate-300 leading-relaxed">{insightData.possibleReason}</p>
+                    <span className="font-semibold text-foreground block">Possible Reason</span>
+                    <p className="text-muted-foreground leading-relaxed">{insightData.possibleReason}</p>
                   </div>
                   <div className="space-y-1 bg-secondary/10 rounded-lg p-3 border border-border/10">
-                    <span className="font-semibold text-slate-100 block">Suggested Follow-up</span>
-                    <p className="text-slate-300 leading-relaxed">{insightData.suggestedFollowUp}</p>
+                    <span className="font-semibold text-foreground block">Suggested Follow-up</span>
+                    <p className="text-muted-foreground leading-relaxed">{insightData.suggestedFollowUp}</p>
                   </div>
                 </div>
               </div>
@@ -1019,7 +1019,7 @@ function MessageResult({
             <button
               key={fu}
               onClick={() => onFollowUp(fu)}
-              className="flex items-center gap-1.5 rounded-full border border-border/40 bg-secondary/30 px-3.5 py-1.5 text-xs text-slate-300 transition-all hover:border-primary/30 hover:bg-secondary/50 hover:text-white"
+              className="flex items-center gap-1.5 rounded-full border border-border/40 bg-secondary/30 px-3.5 py-1.5 text-xs text-muted-foreground transition-all hover:border-primary/30 hover:bg-secondary/50 hover:text-white"
             >
               {fu}
               <ArrowUpRight className="h-3 w-3" />
@@ -1055,7 +1055,7 @@ export function ChatWorkspace({
     return (
       <div className="flex h-full items-center justify-center">
         <div className="rounded-full border border-border/30 bg-secondary/20 px-5 py-2.5 backdrop-blur-md shadow-lg shadow-black/25">
-          <p className="text-xs font-semibold uppercase tracking-wider text-slate-300">
+          <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
             Ask a question to get started
           </p>
         </div>

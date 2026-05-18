@@ -804,26 +804,26 @@ export function ResultVisualizer({
               <LineChart data={data} margin={{ top: 5, right: 10, left: -10, bottom: 5 }}>
                 <defs>
                   {activeVizKeys.yAxisKeys.map((key, i) => {
-                    const colors = ["var(--primary, #06b6d4)", "var(--accent, #a855f7)", "#f59e0b"]
+                    const colors = ["var(--chart-1)", "var(--chart-2)", "var(--chart-3)"]
                     return (
                       <linearGradient key={key} id={`glow-${key}`} x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="5%" stopColor={colors[i % colors.length]} stopOpacity={0.4}/>
+                        <stop offset="5%" stopColor={colors[i % colors.length]} stopOpacity={0.3}/>
                         <stop offset="95%" stopColor={colors[i % colors.length]} stopOpacity={0.0}/>
                       </linearGradient>
                     )
                   })}
                 </defs>
-                <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.05)" vertical={false} />
+                <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" strokeOpacity={0.5} vertical={false} />
                 <XAxis 
                   dataKey={activeVizKeys.xAxisKey} 
-                  stroke="rgba(255,255,255,0.3)" 
+                  stroke="var(--muted-foreground)" 
                   fontSize={9} 
                   tickLine={false} 
                   axisLine={false}
                   dy={6}
                 />
                 <YAxis 
-                  stroke="rgba(255,255,255,0.3)" 
+                  stroke="var(--muted-foreground)" 
                   fontSize={9} 
                   tickLine={false} 
                   axisLine={false}
@@ -839,7 +839,7 @@ export function ResultVisualizer({
                   wrapperStyle={{ fontSize: 10, color: "var(--muted-foreground)" }} 
                 />
                 {activeVizKeys.yAxisKeys.map((key, i) => {
-                  const colors = ["var(--primary, #06b6d4)", "var(--accent, #a855f7)", "#f59e0b"]
+                  const colors = ["var(--chart-1)", "var(--chart-2)", "var(--chart-3)"]
                   return (
                     <Line
                       key={key}
@@ -847,7 +847,7 @@ export function ResultVisualizer({
                       dataKey={key}
                       stroke={colors[i % colors.length]}
                       strokeWidth={2}
-                      dot={{ r: 2.5, strokeWidth: 1, fill: "#0c0a09" }}
+                      dot={{ r: 2.5, strokeWidth: 1, fill: "var(--background)" }}
                       activeDot={{ r: 4.5, strokeWidth: 0 }}
                       animationDuration={600}
                     />
@@ -877,21 +877,21 @@ export function ResultVisualizer({
               <BarChart data={data} margin={{ top: 5, right: 10, left: -10, bottom: 5 }}>
                 <defs>
                   <linearGradient id="barGradient" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="var(--primary, #06b6d4)" stopOpacity={0.85}/>
-                    <stop offset="95%" stopColor="var(--primary, #06b6d4)" stopOpacity={0.25}/>
+                    <stop offset="5%" stopColor="var(--chart-1)" stopOpacity={0.8}/>
+                    <stop offset="95%" stopColor="var(--chart-1)" stopOpacity={0.2}/>
                   </linearGradient>
                 </defs>
-                <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.05)" vertical={false} />
+                <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" strokeOpacity={0.5} vertical={false} />
                 <XAxis 
                   dataKey={activeVizKeys.xAxisKey} 
-                  stroke="rgba(255,255,255,0.3)" 
+                  stroke="var(--muted-foreground)" 
                   fontSize={9} 
                   tickLine={false} 
                   axisLine={false}
                   dy={6}
                 />
                 <YAxis 
-                  stroke="rgba(255,255,255,0.3)" 
+                  stroke="var(--muted-foreground)" 
                   fontSize={9} 
                   tickLine={false} 
                   axisLine={false}
@@ -927,12 +927,12 @@ export function ResultVisualizer({
           <div className="h-52 w-full pt-4">
             <ResponsiveContainer width="100%" height="100%">
               <ScatterChart margin={{ top: 5, right: 10, left: -10, bottom: 5 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.05)" vertical={false} />
+                <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" strokeOpacity={0.5} vertical={false} />
                 <XAxis 
                   type="number"
                   dataKey={activeVizKeys.xAxisKey} 
                   name={activeVizKeys.xAxisKey}
-                  stroke="rgba(255,255,255,0.3)" 
+                  stroke="var(--muted-foreground)" 
                   fontSize={9} 
                   tickLine={false} 
                   axisLine={false}
@@ -942,7 +942,7 @@ export function ResultVisualizer({
                   type="number"
                   dataKey={activeVizKeys.yAxisKeys[0]} 
                   name={activeVizKeys.yAxisKeys[0]}
-                  stroke="rgba(255,255,255,0.3)" 
+                  stroke="var(--muted-foreground)" 
                   fontSize={9} 
                   tickLine={false} 
                   axisLine={false}
@@ -950,9 +950,9 @@ export function ResultVisualizer({
                   dx={-6}
                 />
                 <Tooltip content={<CustomTooltip />} />
-                <Scatter name={`${activeVizKeys.xAxisKey} vs ${activeVizKeys.yAxisKeys[0]}`} data={data} fill="var(--primary, #06b6d4)">
+                <Scatter name={`${activeVizKeys.xAxisKey} vs ${activeVizKeys.yAxisKeys[0]}`} data={data} fill="var(--chart-1)">
                   {data.map((entry, index) => (
-                    <Cell key={`cell-${index}`} fill="var(--primary, #06b6d4)" fillOpacity={0.7} stroke="var(--primary, #06b6d4)" strokeWidth={1} />
+                    <Cell key={`cell-${index}`} fill="var(--chart-1)" fillOpacity={0.7} stroke="var(--chart-1)" strokeWidth={1} />
                   ))}
                 </Scatter>
               </ScatterChart>
