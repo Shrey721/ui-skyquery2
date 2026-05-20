@@ -90,6 +90,79 @@ function groupSessions(sessions: ChatSession[]) {
 }
 
 const OLDER_THRESHOLD = 20
+const INTERNAL_SCHEMA_NAMES = new Set([
+  "information_schema",
+  "sys",
+  "mysql",
+  "performance_schema",
+  "system",
+])
+const INTERNAL_METADATA_TABLE_NAMES = new Set([
+  "applicable_roles",
+  "columns",
+  "enabled_roles",
+  "roles",
+  "schemata",
+  "table_privileges",
+  "tables",
+  "views",
+])
+
+function splitCatalogSchema(value: string) {
+  const [catalog = "default", schema = "default"] = (value || "").split(".")
+  return { catalog, schema }
+}
+
+function tableField(table: any, keys: string[], fallback = "") {
+  if (typeof table === "string") return fallback
+  for (const key of keys) {
+    if (table?.[key]) return String(table[key])
+  }
+  return fallback
+}
+
+function groupSchemaTables(schemaTables: any[], activeCatalogSchema: string) {
+  const fallback = splitCatalogSchema(activeCatalogSchema)
+  const catalogs = new Map<string, Map<string, any[]>>()
+
+  schemaTables.forEach((table) => {
+    const tableName =
+      typeof table === "string"
+        ? table
+        : tableField(table, ["table_name", "name", "table"])
+    const catalogName = tableField(table, ["catalog", "table_catalog"], fallback.catalog)
+    const schemaName = tableField(table, ["schema_name", "schema", "table_schema"], fallback.schema)
+
+    if (!tableName) return
+    if (INTERNAL_SCHEMA_NAMES.has(schemaName.toLowerCase())) return
+    if (INTERNAL_METADATA_TABLE_NAMES.has(tableName.toLowerCase())) return
+
+    if (!catalogs.has(catalogName)) {
+      catalogs.set(catalogName, new Map())
+    }
+
+    const schemas = catalogs.get(catalogName)!
+    if (!schemas.has(schemaName)) {
+      schemas.set(schemaName, [])
+    }
+
+    schemas.get(schemaName)!.push({
+      raw: table,
+      catalogName,
+      schemaName,
+      tableName,
+      columns: typeof table === "string" ? [] : table.columns || [],
+    })
+  })
+
+  return Array.from(catalogs.entries()).map(([catalogName, schemas]) => ({
+    catalogName,
+    schemas: Array.from(schemas.entries()).map(([schemaName, tables]) => ({
+      schemaName,
+      tables,
+    })),
+  }))
+}
 
 export function ChatSidebar({
   isOpen,
@@ -127,6 +200,12 @@ export function ChatSidebar({
 
   const grouped = groupSessions(filtered)
   const totalSessions = sessions.length
+  const schemaCatalogs = groupSchemaTables(schemaTables, activeCatalogSchema)
+  const visibleTableCount = schemaCatalogs.reduce(
+    (count, catalog) =>
+      count + catalog.schemas.reduce((schemaCount, schema) => schemaCount + schema.tables.length, 0),
+    0
+  )
 
   return (
     <motion.aside
@@ -294,42 +373,62 @@ export function ChatSidebar({
             </div>
             
             <div className="space-y-1 max-h-[280px] overflow-y-auto pr-1">
-              {schemaTables.length > 0 ? (
-                schemaTables.map((table) => {
-                  const tableName = typeof table === 'string' ? table : table.table_name;
-                  const isExpanded = !!expandedTables[tableName];
-                  const columns = typeof table === 'string' ? [] : table.columns || [];
-
-                  return (
-                    <div key={tableName} className="space-y-0.5">
-                      <button
-                        onClick={() => toggleTable(tableName)}
-                        className="flex w-full items-center gap-2 rounded px-2 py-1 text-left text-sm text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-foreground transition-colors cursor-pointer"
-                      >
-                        {isExpanded ? (
-                          <ChevronDown className="h-3.5 w-3.5 shrink-0 text-sidebar-foreground/40" />
-                        ) : (
-                          <ChevronRight className="h-3.5 w-3.5 shrink-0 text-sidebar-foreground/40" />
-                        )}
-                        <span className="truncate" title={tableName}>{tableName}</span>
-                      </button>
-                      {isExpanded && columns.length > 0 && (
-                        <div className="ml-5 border-l border-sidebar-border/40 pl-2.5 py-0.5 space-y-0.5">
-                          {columns.map((col: any) => (
-                            <div key={col.name} className="flex items-center justify-between text-[11px] py-0.5">
-                              <span className="text-sidebar-foreground/75 truncate font-mono" title={col.name}>
-                                {col.name}
-                              </span>
-                              <span className="text-[10px] text-sidebar-foreground/40 font-mono shrink-0 ml-2">
-                                {col.data_type.toLowerCase()}{col.is_nullable ? "?" : ""}
-                              </span>
-                            </div>
-                          ))}
-                        </div>
-                      )}
+              {visibleTableCount > 0 ? (
+                schemaCatalogs.map(({ catalogName, schemas }) => (
+                  <div key={`catalog-${catalogName}`} className="space-y-1">
+                    <div className="px-2 pt-1 text-[11px] font-semibold text-sidebar-foreground/70">
+                      {catalogName}
                     </div>
-                  );
-                })
+                    {schemas.map(({ schemaName, tables }) => (
+                      <div key={`schema-${catalogName}.${schemaName}`} className="ml-2 border-l border-sidebar-border/30 pl-2 space-y-0.5">
+                        <div className="px-2 py-0.5 text-[10px] font-medium text-sidebar-foreground/45">
+                          {schemaName}
+                        </div>
+                        {tables.map(({ tableName, columns, catalogName, schemaName }) => {
+                          const tableKey = `table-${catalogName}.${schemaName}.${tableName}`
+                          const isExpanded = !!expandedTables[tableKey]
+
+                          return (
+                            <div key={tableKey} className="space-y-0.5">
+                              <button
+                                onClick={() => toggleTable(tableKey)}
+                                className="flex w-full items-center gap-2 rounded px-2 py-1 text-left text-sm text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-foreground transition-colors cursor-pointer"
+                              >
+                                {isExpanded ? (
+                                  <ChevronDown className="h-3.5 w-3.5 shrink-0 text-sidebar-foreground/40" />
+                                ) : (
+                                  <ChevronRight className="h-3.5 w-3.5 shrink-0 text-sidebar-foreground/40" />
+                                )}
+                                <span className="truncate" title={`${catalogName}.${schemaName}.${tableName}`}>{tableName}</span>
+                              </button>
+                              {isExpanded && columns.length > 0 && (
+                                <div className="ml-5 border-l border-sidebar-border/40 pl-2.5 py-0.5 space-y-0.5">
+                                  {columns.map((col: any) => {
+                                    const columnName = String(col.name || col.column_name || col.column || "")
+                                    if (!columnName) return null
+                                    const columnKey = `column-${catalogName}.${schemaName}.${tableName}.${columnName}`
+                                    const dataType = String(col.data_type || col.type || "").toLowerCase()
+
+                                    return (
+                                      <div key={columnKey} className="flex items-center justify-between text-[11px] py-0.5">
+                                        <span className="text-sidebar-foreground/75 truncate font-mono" title={columnName}>
+                                          {columnName}
+                                        </span>
+                                        <span className="text-[10px] text-sidebar-foreground/40 font-mono shrink-0 ml-2">
+                                          {dataType}{col.is_nullable ? "?" : ""}
+                                        </span>
+                                      </div>
+                                    )
+                                  })}
+                                </div>
+                              )}
+                            </div>
+                          )
+                        })}
+                      </div>
+                    ))}
+                  </div>
+                ))
               ) : (
                 <p className="px-2 text-xs text-sidebar-foreground/40">No tables discovered</p>
               )}

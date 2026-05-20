@@ -1,7 +1,24 @@
 @import 'tailwindcss';
 @import 'tw-animate-css';
+@import 'leaflet/dist/leaflet.css';
 
 @custom-variant dark (&:is(.dark *));
+
+/* ── Leaflet theme overrides ─────────────────────────── */
+.leaflet-container {
+  background: #0a0a0f;
+  font-family: var(--font-sans);
+}
+.leaflet-tile-pane { filter: brightness(0.92) contrast(1.05); }
+.leaflet-control-attribution {
+  background: rgba(10,10,15,0.7) !important;
+  color: #475569 !important;
+  font-size: 9px;
+}
+.leaflet-control-attribution a { color: #64748b !important; }
+.leaflet-bar { border: 1px solid rgba(255,255,255,0.08) !important; border-radius: 8px !important; overflow: hidden; }
+.leaflet-bar a { border-bottom-color: rgba(255,255,255,0.06) !important; }
+
 
 :root {
   --background: #f5f7fa;

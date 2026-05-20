@@ -18,6 +18,9 @@ import {
 } from "recharts"
 import { motion } from "framer-motion"
 import { BarChart3, LineChart as LineIcon, AlertCircle, Compass, HelpCircle } from "lucide-react"
+import dynamic from "next/dynamic"
+
+const GeoMap = dynamic(() => import("./geo-map").then(m => ({ default: m.GeoMap })), { ssr: false })
 
 // Types matching application response structures
 export interface ChartBar {
@@ -64,14 +67,14 @@ function getThemeColor(colorKey: string): string {
 export function parseNumericValue(val: any): number | null {
   if (typeof val === "number") return val
   if (typeof val !== "string") return null
-  
+
   // Remove commas, currency symbols, and percentage signs
   const cleaned = val.replace(/[$,%]/g, "").trim()
-  
+
   // Check for M or K suffixes (millions or thousands)
   let multiplier = 1
   let finalCleaned = cleaned
-  
+
   if (cleaned.endsWith("M") || cleaned.endsWith("m")) {
     multiplier = 1000000
     finalCleaned = cleaned.slice(0, -1)
@@ -79,7 +82,7 @@ export function parseNumericValue(val: any): number | null {
     multiplier = 1000
     finalCleaned = cleaned.slice(0, -1)
   }
-  
+
   const num = Number(finalCleaned)
   if (!isNaN(num) && finalCleaned !== "") {
     return num * multiplier
@@ -90,13 +93,13 @@ export function parseNumericValue(val: any): number | null {
 // Helper to identify coordinate headers
 const isGeoColumn = (header: string): boolean => {
   const hLower = header.toLowerCase()
-  return hLower === "lat" || 
-         hLower === "lon" || 
-         hLower === "lng" || 
-         hLower.includes("latitude") || 
-         hLower.includes("longitude") || 
-         hLower.includes("geom") || 
-         hLower.includes("coordinate")
+  return hLower === "lat" ||
+    hLower === "lon" ||
+    hLower === "lng" ||
+    hLower.includes("latitude") ||
+    hLower.includes("longitude") ||
+    hLower.includes("geom") ||
+    hLower.includes("coordinate")
 }
 
 // Parse user query to extract specific visualization intent
@@ -139,7 +142,7 @@ export function inferVisualization(headers: string[], rows: any[]): InferredViz 
   const isDateString = (val: any): boolean => {
     if (typeof val !== "string") return false
     if (!isNaN(Number(val))) return false
-    
+
     const dateRegexes = [
       /^\d{4}-\d{2}-\d{2}$/,
       /^\d{2}:\d{2}(:\d{2})?$/,
@@ -150,7 +153,7 @@ export function inferVisualization(headers: string[], rows: any[]): InferredViz 
     ]
 
     if (dateRegexes.some(rx => rx.test(val))) return true
-    
+
     const parsed = Date.parse(val)
     return !isNaN(parsed) && val.length > 4
   }
@@ -174,16 +177,16 @@ export function inferVisualization(headers: string[], rows: any[]): InferredViz 
     colCardinalities[header] = uniqueVals.size
 
     const hLower = header.toLowerCase()
-    const isDateName = hLower.includes("date") || 
-                       hLower.includes("time") || 
-                       hLower.includes("hour") || 
-                       hLower.includes("day") || 
-                       hLower.includes("timestamp") || 
-                       hLower.includes("dt") || 
-                       hLower.includes("epoch") || 
-                       hLower.includes("year") || 
-                       hLower.includes("month") || 
-                       hLower.includes("week")
+    const isDateName = hLower.includes("date") ||
+      hLower.includes("time") ||
+      hLower.includes("hour") ||
+      hLower.includes("day") ||
+      hLower.includes("timestamp") ||
+      hLower.includes("dt") ||
+      hLower.includes("epoch") ||
+      hLower.includes("year") ||
+      hLower.includes("month") ||
+      hLower.includes("week")
 
     const dateMatches = nonNullValues.filter(v => isDateString(v)).length
     const isDateVal = dateMatches / nonNullValues.length > 0.6
@@ -310,7 +313,7 @@ export function getCompatibleVisualizations(headers: string[], rows: any[]): Viz
   const isDateString = (val: any): boolean => {
     if (typeof val !== "string") return false
     if (!isNaN(Number(val))) return false
-    
+
     const dateRegexes = [
       /^\d{4}-\d{2}-\d{2}$/,
       /^\d{2}:\d{2}(:\d{2})?$/,
@@ -401,8 +404,8 @@ const CustomTooltip = ({ active, payload, label }: any) => {
           {payload.map((entry: any, index: number) => (
             <div key={index} className="flex items-center gap-4 justify-between text-xs">
               <span className="flex items-center gap-1.5 text-foreground/80">
-                <span 
-                  className="h-2 w-2 rounded-full" 
+                <span
+                  className="h-2 w-2 rounded-full"
                   style={{ backgroundColor: entry.color || entry.fill }}
                 />
                 {entry.name}
@@ -429,6 +432,7 @@ export function ResultVisualizer({
 }: ResultVisualizerProps) {
   const [mounted, setMounted] = useState(false)
   const [selectedOverride, setSelectedOverride] = useState<VizType | null>(null)
+  const [geoMode, setGeoMode] = useState<"query" | "live">("query")
 
   useEffect(() => {
     setMounted(true)
@@ -659,7 +663,7 @@ export function ResultVisualizer({
         return cleaned.charAt(0).toUpperCase() + cleaned.slice(1)
       }
     }
-    
+
     if (renderType === "line" && activeVizKeys.xAxisKey && activeVizKeys.yAxisKeys) {
       return `${activeVizKeys.yAxisKeys.join(" & ")} by ${activeVizKeys.xAxisKey}`
     }
@@ -696,7 +700,7 @@ export function ResultVisualizer({
   // Fallback state if result shape has no compatible types and auto-inference fails
   if (viz.type === "fallback" && !selectedOverride) {
     return (
-      <motion.div 
+      <motion.div
         className="flex flex-col items-center justify-center gap-3 py-10 px-6 text-center border border-border/40 rounded-xl bg-secondary/10"
         initial={{ opacity: 0, scale: 0.98 }}
         animate={{ opacity: 1, scale: 1 }}
@@ -728,11 +732,10 @@ export function ResultVisualizer({
         <div className="flex flex-wrap items-center gap-1 bg-secondary/15 rounded-lg p-1 border border-border/20 select-none">
           <button
             onClick={() => setSelectedOverride(null)}
-            className={`rounded px-2.5 py-1 text-[9px] font-bold uppercase tracking-wider transition-all duration-200 cursor-pointer ${
-              selectedOverride === null
+            className={`rounded px-2.5 py-1 text-[9px] font-bold uppercase tracking-wider transition-all duration-200 cursor-pointer ${selectedOverride === null
                 ? "bg-primary text-primary-foreground shadow"
                 : "text-muted-foreground hover:bg-secondary/35 hover:text-foreground"
-            }`}
+              }`}
           >
             Auto ({viz.type === "fallback" ? "bar" : viz.type})
           </button>
@@ -744,13 +747,12 @@ export function ResultVisualizer({
                 key={item.type}
                 disabled={!isCompatible}
                 onClick={() => setSelectedOverride(item.type)}
-                className={`rounded px-2.5 py-1 text-[9px] font-bold uppercase tracking-wider transition-all duration-200 ${
-                  isActive
+                className={`rounded px-2.5 py-1 text-[9px] font-bold uppercase tracking-wider transition-all duration-200 ${isActive
                     ? "bg-primary text-primary-foreground shadow cursor-pointer"
                     : isCompatible
                       ? "text-muted-foreground hover:bg-secondary/35 hover:text-foreground cursor-pointer"
                       : "text-muted-foreground/30 opacity-40 cursor-not-allowed"
-                }`}
+                  }`}
                 title={isCompatible ? `Switch to ${item.label} view` : `${item.label} view is incompatible with this data shape`}
               >
                 {item.label}
@@ -798,7 +800,7 @@ export function ResultVisualizer({
             </div>
             {subtitle && <span className="text-[10px] text-muted-foreground">{subtitle}</span>}
           </div>
-          
+
           <div className="h-52 w-full pt-4">
             <ResponsiveContainer width="100%" height="100%">
               <LineChart data={data} margin={{ top: 5, right: 10, left: -10, bottom: 5 }}>
@@ -807,36 +809,36 @@ export function ResultVisualizer({
                     const colors = ["var(--chart-1)", "var(--chart-2)", "var(--chart-3)"]
                     return (
                       <linearGradient key={key} id={`glow-${key}`} x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="5%" stopColor={colors[i % colors.length]} stopOpacity={0.3}/>
-                        <stop offset="95%" stopColor={colors[i % colors.length]} stopOpacity={0.0}/>
+                        <stop offset="5%" stopColor={colors[i % colors.length]} stopOpacity={0.3} />
+                        <stop offset="95%" stopColor={colors[i % colors.length]} stopOpacity={0.0} />
                       </linearGradient>
                     )
                   })}
                 </defs>
                 <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" strokeOpacity={0.5} vertical={false} />
-                <XAxis 
-                  dataKey={activeVizKeys.xAxisKey} 
-                  stroke="var(--muted-foreground)" 
-                  fontSize={9} 
-                  tickLine={false} 
+                <XAxis
+                  dataKey={activeVizKeys.xAxisKey}
+                  stroke="var(--muted-foreground)"
+                  fontSize={9}
+                  tickLine={false}
                   axisLine={false}
                   dy={6}
                 />
-                <YAxis 
-                  stroke="var(--muted-foreground)" 
-                  fontSize={9} 
-                  tickLine={false} 
+                <YAxis
+                  stroke="var(--muted-foreground)"
+                  fontSize={9}
+                  tickLine={false}
                   axisLine={false}
                   tickFormatter={(v) => typeof v === 'number' ? v.toLocaleString() : v}
                   dx={-6}
                 />
                 <Tooltip content={<CustomTooltip />} />
-                <Legend 
-                  verticalAlign="top" 
+                <Legend
+                  verticalAlign="top"
                   height={32}
                   iconSize={8}
                   iconType="circle"
-                  wrapperStyle={{ fontSize: 10, color: "var(--muted-foreground)" }} 
+                  wrapperStyle={{ fontSize: 10, color: "var(--muted-foreground)" }}
                 />
                 {activeVizKeys.yAxisKeys.map((key, i) => {
                   const colors = ["var(--chart-1)", "var(--chart-2)", "var(--chart-3)"]
@@ -877,23 +879,23 @@ export function ResultVisualizer({
               <BarChart data={data} margin={{ top: 5, right: 10, left: -10, bottom: 5 }}>
                 <defs>
                   <linearGradient id="barGradient" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="var(--chart-1)" stopOpacity={0.8}/>
-                    <stop offset="95%" stopColor="var(--chart-1)" stopOpacity={0.2}/>
+                    <stop offset="5%" stopColor="var(--chart-1)" stopOpacity={0.8} />
+                    <stop offset="95%" stopColor="var(--chart-1)" stopOpacity={0.2} />
                   </linearGradient>
                 </defs>
                 <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" strokeOpacity={0.5} vertical={false} />
-                <XAxis 
-                  dataKey={activeVizKeys.xAxisKey} 
-                  stroke="var(--muted-foreground)" 
-                  fontSize={9} 
-                  tickLine={false} 
+                <XAxis
+                  dataKey={activeVizKeys.xAxisKey}
+                  stroke="var(--muted-foreground)"
+                  fontSize={9}
+                  tickLine={false}
                   axisLine={false}
                   dy={6}
                 />
-                <YAxis 
-                  stroke="var(--muted-foreground)" 
-                  fontSize={9} 
-                  tickLine={false} 
+                <YAxis
+                  stroke="var(--muted-foreground)"
+                  fontSize={9}
+                  tickLine={false}
                   axisLine={false}
                   tickFormatter={(v) => typeof v === 'number' ? v.toLocaleString() : v}
                   dx={-6}
@@ -928,23 +930,23 @@ export function ResultVisualizer({
             <ResponsiveContainer width="100%" height="100%">
               <ScatterChart margin={{ top: 5, right: 10, left: -10, bottom: 5 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" strokeOpacity={0.5} vertical={false} />
-                <XAxis 
+                <XAxis
                   type="number"
-                  dataKey={activeVizKeys.xAxisKey} 
+                  dataKey={activeVizKeys.xAxisKey}
                   name={activeVizKeys.xAxisKey}
-                  stroke="var(--muted-foreground)" 
-                  fontSize={9} 
-                  tickLine={false} 
+                  stroke="var(--muted-foreground)"
+                  fontSize={9}
+                  tickLine={false}
                   axisLine={false}
                   dy={6}
                 />
-                <YAxis 
+                <YAxis
                   type="number"
-                  dataKey={activeVizKeys.yAxisKeys[0]} 
+                  dataKey={activeVizKeys.yAxisKeys[0]}
                   name={activeVizKeys.yAxisKeys[0]}
-                  stroke="var(--muted-foreground)" 
-                  fontSize={9} 
-                  tickLine={false} 
+                  stroke="var(--muted-foreground)"
+                  fontSize={9}
+                  tickLine={false}
                   axisLine={false}
                   tickFormatter={(v) => typeof v === 'number' ? v.toLocaleString() : v}
                   dx={-6}
@@ -1011,13 +1013,13 @@ export function ResultVisualizer({
                       {xLabels.map(x => {
                         const val = rowLookup[x] || 0
                         const ratio = maxVal > 0 ? val / maxVal : 0
-                        const bgCol = ratio > 0 
+                        const bgCol = ratio > 0
                           ? `rgba(6, 182, 212, ${0.15 + ratio * 0.75})`
                           : "rgba(255, 255, 255, 0.02)"
-                        
+
                         return (
-                          <div 
-                            key={x} 
+                          <div
+                            key={x}
                             style={{ backgroundColor: bgCol }}
                             className="flex-1 h-6 rounded-md m-0.5 border border-transparent hover:border-cyan-400/50 hover:scale-105 transition-all flex items-center justify-center cursor-help"
                             title={`${x} x ${y}: ${val}`}
@@ -1037,61 +1039,14 @@ export function ResultVisualizer({
         </div>
       )}
 
-      {/* 6. GEOSPATIAL DETECTION PLACEHOLDER */}
+      {/* 6. GEOSPATIAL MAP */}
       {renderType === "geo" && (
-        <div className="space-y-4">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-1.5">
-              <span className="h-2 w-2 rounded-full bg-[#10b981] animate-ping" />
-              <span className="text-xs font-semibold text-foreground/80 tracking-wide uppercase">
-                Geospatial Detection
-              </span>
-            </div>
-          </div>
-
-          <div className="relative overflow-hidden rounded-xl border border-[#10b981]/25 bg-emerald-500/5 p-6 text-center shadow-lg backdrop-blur-sm">
-            <div className="absolute inset-0 flex items-center justify-center opacity-10 pointer-events-none">
-              <span className="absolute h-32 w-32 animate-ping rounded-full border border-emerald-500 opacity-75" />
-              <span className="absolute h-24 w-24 animate-pulse rounded-full border border-emerald-500 opacity-50" />
-              <div className="h-px w-64 bg-emerald-500 animate-spin" />
-            </div>
-
-            <div className="relative z-10 space-y-3">
-              <h3 className="text-sm font-bold text-[#10b981] uppercase tracking-wide">
-                Map visualization available
-              </h3>
-              <p className="text-xs text-muted-foreground max-w-md mx-auto leading-relaxed">
-                We detected latitude & longitude coordinates in this dataset. Phase 2 Map layer is ready to display coordinate mappings.
-              </p>
-
-              <div className="mt-4 max-w-md mx-auto rounded-lg border border-border/30 bg-[#0c0a09]/50 p-2 overflow-x-auto text-[10px]">
-                <table className="w-full text-left text-muted-foreground">
-                  <thead>
-                    <tr className="border-b border-border/30">
-                      {headers.slice(0, 4).map(h => (
-                        <th key={h} className="pb-1 font-semibold uppercase">{h}</th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {data.slice(0, 3).map((row, idx) => (
-                      <tr key={idx} className="border-b border-border/20 last:border-none">
-                        {headers.slice(0, 4).map(h => (
-                          <td key={h} className="py-1">{String(row[h])}</td>
-                        ))}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-                {data.length > 3 && (
-                  <div className="text-right text-[8px] text-muted-foreground/60 pt-1">
-                    + {data.length - 3} more coordinate rows
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
-        </div>
+        <GeoMap
+          rows={rows}
+          headers={headers}
+          mode={geoMode}
+          onModeChange={setGeoMode}
+        />
       )}
 
       {/* 7. DISTINCT VALUES LIST/CARD VIEW */}
