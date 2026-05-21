@@ -1,4 +1,4 @@
-"use client"
+﻿"use client"
 
 import { useState, useCallback, useEffect } from "react"
 import { AnimatePresence, motion } from "framer-motion"
@@ -10,7 +10,7 @@ import { ChatWorkspace } from "@/components/chat-workspace"
 import { ChatInputBar } from "@/components/chat-input-bar"
 import { ThinkingTransition } from "@/components/thinking-transition"
 import { pickMockResponse } from "@/lib/mock-data"
-import { executeQuery, getCurrentUser, getGithubLoginUrl, logoutUser, getActiveConnection, getMetadataSchema, testConnection, fullConnect, discoverMetadata, disconnectConnection } from "@/lib/api"
+import { executeQuery, getCurrentUser, getGithubLoginUrl, logoutUser, getActiveConnection, getMetadataSchema, testConnection, fullConnect, discoverMetadata, disconnectConnection, discoverSources, saveSelectedSources, refreshSelectedContext } from "@/lib/api"
 import { SkyQueryLogo } from "@/components/skyquery-logo"
 import { ThemeToggle } from "@/components/theme-toggle"
 import { AuthGate } from "@/components/auth-gate"
@@ -351,7 +351,7 @@ export default function SkyQueryApp() {
         const isValid = validateQuery(query, schemaMetadata);
         if (!isValid) {
           const invalidResponse: MockResponse = {
-            summary: "I couldn’t understand this query. Try asking about flights, airports, weather, or radar tracks.",
+            summary: "I couldnâ€™t understand this query. Try asking about flights, airports, weather, or radar tracks.",
             kpis: [],
             chartTitle: "Invalid Query",
             chartBars: [],
@@ -679,7 +679,7 @@ export default function SkyQueryApp() {
         return
       }
       if (!schemaMetadata || !schemaMetadata.tables || schemaMetadata.tables.length === 0) {
-        alert("Discover schema before querying")
+        alert("Choose data sources for AI context before querying")
         setPhase("connection")
         return
       }
@@ -840,6 +840,9 @@ export default function SkyQueryApp() {
             initialConnection={connection}
             onTest={testConnection}
             onConnect={fullConnect}
+            onDiscoverSources={discoverSources}
+            onSaveSelectedSources={saveSelectedSources}
+            onRefreshSelectedContext={refreshSelectedContext}
             onComplete={async () => {
               setIsOnboardingCompleting(true);
               try {
@@ -853,10 +856,10 @@ export default function SkyQueryApp() {
                 }
                 setConnection(conn);
 
-                // Verify schema metadata tables have been fetched successfully
+                // Verify selected schema metadata tables have been fetched successfully
                 const meta = await getMetadataSchema();
                 if (!meta || !meta.tables || meta.tables.length === 0) {
-                  alert("Metadata discovery returned empty schema. Ensure your Starburst catalog/schema contains active tables.");
+                  alert("No selected AI schema context found. Please choose data sources for AI context.");
                   setIsOnboardingCompleting(false);
                   setPhase("connection");
                   return;
@@ -902,7 +905,7 @@ export default function SkyQueryApp() {
             animate={{ opacity: 1 }}
             transition={{ duration: 0.4 }}
           >
-            {/* Top bar — shifts right when sidebar opens */}
+            {/* Top bar â€” shifts right when sidebar opens */}
             <motion.header
               className="relative z-20 flex items-center justify-between border-b border-border/40 bg-background/80 px-4 py-3 backdrop-blur-xl transition-all duration-300"
               style={{ marginLeft: sidebarOpen ? "288px" : "0" }}
@@ -1040,3 +1043,7 @@ export default function SkyQueryApp() {
     </div>
   )
 }
+
+
+
+

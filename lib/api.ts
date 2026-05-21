@@ -1,4 +1,4 @@
-import { MockResponse } from "./mock-data";
+﻿import { MockResponse } from "./mock-data";
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL
   ? `${process.env.NEXT_PUBLIC_API_BASE_URL}/api/v1`
@@ -14,7 +14,7 @@ async function fetchWithHandler(url: string, options: RequestInit = {}) {
 
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
-    ...(options.headers as Record<string, string> || {}),
+    ...((options.headers as Record<string, string>) || {}),
   };
 
   if (sessionId) {
@@ -32,7 +32,7 @@ async function fetchWithHandler(url: string, options: RequestInit = {}) {
 
   if (!response.ok) {
     const detail = data?.detail;
-    if (detail && typeof detail === 'object') {
+    if (detail && typeof detail === "object") {
       const error: any = new Error(detail.message || `HTTP Error ${response.status}`);
       error.steps = detail.steps || [];
       error.schemas = detail.schemas || [];
@@ -54,7 +54,7 @@ export async function executeQuery(
     body.csvContext = {
       name: csvContext.name,
       headers: csvContext.headers,
-      rowCount: csvContext.rows.length
+      rowCount: csvContext.rows.length,
     };
   }
 
@@ -75,11 +75,13 @@ export async function executeQuery(
     body: JSON.stringify(body),
   });
 
-  if (!response.ok) {
-    throw new Error(`API error: ${response.status} ${response.statusText}`);
-  }
+  const data = await response.json().catch(() => null);
 
-  const data = await response.json();
+  if (!response.ok) {
+    const detail = data?.detail;
+    const message = typeof detail === "string" ? detail : detail?.message;
+    throw new Error(message || `API error: ${response.status} ${response.statusText}`);
+  }
 
   return adaptBackendResponse(data);
 }
@@ -147,27 +149,43 @@ export async function getMetadataSchema() {
 }
 
 export async function discoverMetadata() {
-  return fetchWithHandler(`${API_BASE_URL}/metadata/discover`, {
+  return refreshSelectedContext();
+}
+
+export async function discoverSources() {
+  return fetchWithHandler(`${API_BASE_URL}/metadata/discover-sources`);
+}
+
+export async function saveSelectedSources(payload: { selected_sources: Array<{ catalog: string; schema: string; tables: string[] }> }) {
+  return fetchWithHandler(`${API_BASE_URL}/metadata/selected-sources`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function getSelectedSources() {
+  try {
+    return await fetchWithHandler(`${API_BASE_URL}/metadata/selected-sources`);
+  } catch (e: any) {
+    return null;
+  }
+}
+
+export async function refreshSelectedContext() {
+  return fetchWithHandler(`${API_BASE_URL}/metadata/refresh-selected-context`, {
     method: "POST",
   });
 }
 
-
 function adaptBackendResponse(backendData: any): MockResponse {
-  // Extract rows and preview if any
   const rows: any[] = backendData?.execution?.rows || backendData?.execution?.preview || [];
-
-  // Extract table headers dynamically from the first row
   const tableHeaders = rows.length > 0 ? Object.keys(rows[0]) : [];
-
-  // Map table rows to array of cell strings
   const tableRows = rows.map((row) => ({
     cells: tableHeaders.map((header) => String(row[header])),
   }));
 
-  // Handle summary which might be a string or an object depending on backend
   let summaryText = "Query execution successful.";
-  if (typeof backendData?.summary === 'string') {
+  if (typeof backendData?.summary === "string") {
     summaryText = backendData.summary;
   } else if (backendData?.summary?.text) {
     summaryText = backendData.summary.text;
@@ -179,7 +197,7 @@ function adaptBackendResponse(backendData: any): MockResponse {
     summary: summaryText,
     kpis: [
       { label: "Status", value: "Success", sub: "Backend execution" },
-      { label: "Rows", value: String(rows.length), sub: "Returned" }
+      { label: "Rows", value: String(rows.length), sub: "Returned" },
     ],
     chartTitle: "Result Data",
     chartBars: [],
