@@ -30,6 +30,7 @@ interface GeoMapProps {
   // Live mode state passed in from parent (so it persists across re-renders)
   mode?: "query" | "live"
   onModeChange?: (m: "query" | "live") => void
+  queryResultId?: string
 }
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000"
@@ -37,20 +38,119 @@ const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000"
 // ─────────────────────────────────────────────────────
 // Coordinate detection helpers
 // ─────────────────────────────────────────────────────
-function findLatKey(headers: string[]): string | null {
-  return headers.find(h => /^(lat|latitude)$/i.test(h) || /latitude/i.test(h)) ?? null
+function normalizeHeader(header: string): string {
+  return header.toLowerCase().replace(/[^a-z0-9]+/g, "")
 }
-function findLonKey(headers: string[]): string | null {
-  return headers.find(h => /^(lon|lng|longitude)$/i.test(h) || /longitude/i.test(h)) ?? null
+
+function isValidLat(value: any): boolean {
+  const n = Number(value)
+  return Number.isFinite(n) && n >= -90 && n <= 90
+}
+
+function isValidLon(value: any): boolean {
+  const n = Number(value)
+  return Number.isFinite(n) && n >= -180 && n <= 180
+}
+
+function validPairCount(rows: any[], latKey: string, lonKey: string): number {
+  return rows.filter(row => isValidLat(row[latKey]) && isValidLon(row[lonKey])).length
+}
+
+function parseGeometryPoint(value: any): { lat: number; lon: number } | null {
+  if (typeof value !== "string") return null
+  const match = value.match(/POINT\s*\(\s*(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s*\)/i)
+  if (!match) return null
+  const lon = Number(match[1])
+  const lat = Number(match[2])
+  return isValidLat(lat) && isValidLon(lon) ? { lat, lon } : null
+}
+
+export function detectGeoCoordinateKeys(rows: any[] = [], headers: string[] = []): { latKey: string | null; lonKey: string | null; geometryKey?: string | null; confidence: number; reason: string } {
+  if (!headers.length || !rows.length) {
+    return { latKey: null, lonKey: null, geometryKey: null, confidence: 0, reason: "empty_rows_or_headers" }
+  }
+
+  const latCandidates = headers.filter(header => {
+    const h = normalizeHeader(header)
+    return h === "lat" || h === "latitude" || h.endsWith("lat") || h.endsWith("latitude") || h.includes("latitudedeg")
+  })
+  const lonCandidates = headers.filter(header => {
+    const h = normalizeHeader(header)
+    return h === "lon" || h === "lng" || h === "long" || h === "longitude" || h.endsWith("lon") || h.endsWith("lng") || h.endsWith("long") || h.endsWith("longitude") || h.includes("longitudedeg")
+  })
+
+  let best: { latKey: string | null; lonKey: string | null; count: number; confidence: number; reason: string } = {
+    latKey: null,
+    lonKey: null,
+    count: 0,
+    confidence: 0,
+    reason: "no_named_coordinate_pair",
+  }
+
+  for (const latKey of latCandidates) {
+    for (const lonKey of lonCandidates) {
+      if (latKey === lonKey) continue
+      const count = validPairCount(rows, latKey, lonKey)
+      const confidence = count / Math.max(rows.length, 1)
+      if (count > best.count || confidence > best.confidence) {
+        best = { latKey, lonKey, count, confidence, reason: "named_coordinate_pair" }
+      }
+    }
+  }
+
+  if (best.latKey && best.lonKey && best.confidence > 0) {
+    return { latKey: best.latKey, lonKey: best.lonKey, geometryKey: null, confidence: best.confidence, reason: best.reason }
+  }
+
+  const numericHeaders = headers.filter(header => rows.some(row => Number.isFinite(Number(row[header]))))
+  for (const latKey of numericHeaders) {
+    for (const lonKey of numericHeaders) {
+      if (latKey === lonKey) continue
+      const count = validPairCount(rows, latKey, lonKey)
+      const confidence = count / Math.max(rows.length, 1)
+      const h1 = normalizeHeader(latKey)
+      const h2 = normalizeHeader(lonKey)
+      const nameHint = /(coord|geo|point|position|location|airport|place)/.test(`${h1}${h2}`)
+      if (nameHint && confidence >= 0.8 && confidence > best.confidence) {
+        best = { latKey, lonKey, count, confidence, reason: "range_checked_numeric_geo_pair" }
+      }
+    }
+  }
+
+  if (best.latKey && best.lonKey) {
+    return { latKey: best.latKey, lonKey: best.lonKey, geometryKey: null, confidence: best.confidence, reason: best.reason }
+  }
+
+  const geometryKey = headers.find(header => {
+    const h = normalizeHeader(header)
+    return h.includes("geom") || h.includes("geometry") || h.includes("point") || h.includes("location")
+  })
+  if (geometryKey) {
+    const count = rows.filter(row => parseGeometryPoint(row[geometryKey])).length
+    const confidence = count / Math.max(rows.length, 1)
+    if (confidence >= 0.6) {
+      return { latKey: null, lonKey: null, geometryKey, confidence, reason: "wkt_point_geometry" }
+    }
+  }
+
+  return { latKey: null, lonKey: null, geometryKey: null, confidence: best.confidence, reason: best.reason }
 }
 
 function rowsToGeoPoints(rows: any[], headers: string[]): GeoRow[] {
-  const latKey = findLatKey(headers)
-  const lonKey = findLonKey(headers)
-  if (!latKey || !lonKey) return []
+  const { latKey, lonKey, geometryKey } = detectGeoCoordinateKeys(rows, headers)
+  if (latKey && lonKey) {
+    return rows
+      .map(r => ({ ...r, lat: Number(r[latKey]), lon: Number(r[lonKey]) }))
+      .filter(r => isValidLat(r.lat) && isValidLon(r.lon))
+  }
+
+  if (!geometryKey) return []
   return rows
-    .map(r => ({ ...r, lat: Number(r[latKey]), lon: Number(r[lonKey]) }))
-    .filter(r => !isNaN(r.lat) && !isNaN(r.lon))
+    .map(row => {
+      const parsed = parseGeometryPoint(row[geometryKey])
+      return parsed ? { ...row, ...parsed } : null
+    })
+    .filter((row): row is GeoRow => Boolean(row))
 }
 
 // ─────────────────────────────────────────────────────
@@ -145,6 +245,7 @@ function MapCore({ geoRows, aircraft, mode, height = 550, fillParent = false, on
   const firstFitDoneRef = useRef<Record<string, boolean>>({})
   // Stores latest points so recenter can use them without stale closure
   const latestPointsRef = useRef<[number, number][]>([])
+  const [mapReady, setMapReady] = useState(false)
 
   // Safely call invalidateSize after a tick so the DOM has settled
   const invalidate = useCallback((delay = 120) => {
@@ -177,6 +278,7 @@ function MapCore({ geoRows, aircraft, mode, height = 550, fillParent = false, on
         preferCanvas: true,
       })
       mapRef.current = map
+      setMapReady(true)
 
       // Dark CartoDB tile layer
       leafletRef.current.tileLayer(
@@ -236,11 +338,24 @@ function MapCore({ geoRows, aircraft, mode, height = 550, fillParent = false, on
   useEffect(() => {
     const L = leafletRef.current
     const map = mapRef.current
-    if (!L || !map) return
+    if (!L || !map || !mapReady) {
+      console.log("Geo render diagnostics", {
+        visualization_type: "geo",
+        selected_chart_mode: mode,
+        geo_points_detected: geoRows.length,
+        geo_markers_rendered: 0,
+        query_result_layer_active: mode === "query",
+        map_ready: mapReady,
+        hydration_complete: false,
+      })
+      return
+    }
 
     // Clear previous markers
     markersRef.current.forEach(m => { try { m.remove() } catch (_) { } })
     markersRef.current = []
+    latestPointsRef.current = []
+    onCountUpdate?.(0)
 
     const points: { lat: number; lon: number; popupHtml: string; icon: any }[] = []
 
@@ -257,7 +372,18 @@ function MapCore({ geoRows, aircraft, mode, height = 550, fillParent = false, on
     // Always invalidate after data update
     invalidate(80)
 
-    if (points.length === 0) return
+    if (points.length === 0) {
+      console.log("Geo render diagnostics", {
+        visualization_type: "geo",
+        selected_chart_mode: mode,
+        geo_points_detected: mode === "query" ? geoRows.length : aircraft.length,
+        geo_markers_rendered: 0,
+        query_result_layer_active: mode === "query",
+        map_ready: true,
+        hydration_complete: true,
+      })
+      return
+    }
 
     const newMarkers = points.map(p => {
       const m = L.marker([p.lat, p.lon], { icon: p.icon }).addTo(map)
@@ -283,8 +409,17 @@ function MapCore({ geoRows, aircraft, mode, height = 550, fillParent = false, on
     }
 
     invalidate(200)
+    console.log("Geo render diagnostics", {
+      visualization_type: "geo",
+      selected_chart_mode: mode,
+      geo_points_detected: points.length,
+      geo_markers_rendered: newMarkers.length,
+      query_result_layer_active: mode === "query",
+      map_ready: true,
+      hydration_complete: true,
+    })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [geoRows, aircraft, mode])
+  }, [geoRows, aircraft, mode, mapReady])
 
   // Container style — either explicit pixel height or 100% to fill parent
   const containerStyle: React.CSSProperties = fillParent
@@ -380,7 +515,7 @@ function filterAircraft(aircraft: LiveAircraft[], f: LiveFilters): LiveAircraft[
 // ─────────────────────────────────────────────────────
 // Main exported GeoMap
 // ─────────────────────────────────────────────────────
-export function GeoMap({ rows = [], headers = [], mode: externalMode, onModeChange }: GeoMapProps) {
+export function GeoMap({ rows = [], headers = [], mode: externalMode, onModeChange, queryResultId }: GeoMapProps) {
   const [mode, setMode] = useState<"query" | "live">(externalMode ?? "query")
   const [fullscreen, setFullscreen] = useState(false)
   const [pointCount, setPointCount] = useState(0)
@@ -392,11 +527,18 @@ export function GeoMap({ rows = [], headers = [], mode: externalMode, onModeChan
 
   // ── Memoize coordinate detection so it's synchronous (Issue 2) ──
   const geoRows = useMemo(() => rowsToGeoPoints(rows, headers), [rows, headers])
+  const coordinateDetection = useMemo(() => detectGeoCoordinateKeys(rows, headers), [rows, headers])
   const { aircraft: rawAircraft, loading: liveLoading, lastUpdated, error: liveError, refresh } = useLiveAircraft(mode === "live")
 
   const aircraft = mode === "live" ? filterAircraft(rawAircraft, filters) : []
 
   const handleMode = (m: "query" | "live") => {
+    console.log("Geo layer click", {
+      queryResultId,
+      selectedGeoLayerBefore: mode === "query" ? "query_result" : "live_airspace",
+      selectedGeoLayerAfter: m === "query" ? "query_result" : "live_airspace",
+      userManuallySelectedGeoLayer: true,
+    })
     setMode(m)
     onModeChange?.(m)
     // Recenter on mode change so the new data is visible immediately
@@ -410,6 +552,25 @@ export function GeoMap({ rows = [], headers = [], mode: externalMode, onModeChan
   }
 
   const hasGeoData = mode === "query" ? geoRows.length > 0 : true
+
+  useEffect(() => {
+    if (externalMode && externalMode !== mode) {
+      setMode(externalMode)
+    }
+  }, [externalMode, mode])
+
+  useEffect(() => {
+    console.log("Geo layer diagnostics", {
+      visualization_type: "geo",
+      queryResultId,
+      selected_chart_mode: mode,
+      geo_points_detected: geoRows.length,
+      query_result_layer_active: mode === "query",
+      map_ready: false,
+      hydration_complete: geoRows.length > 0,
+      coordinate_detection: coordinateDetection,
+    })
+  }, [mode, geoRows.length, coordinateDetection, queryResultId])
 
   return (
     <>
@@ -584,7 +745,7 @@ export function GeoMap({ rows = [], headers = [], mode: externalMode, onModeChan
           <div className="flex min-h-[200px] flex-col items-center justify-center gap-3 rounded-xl border border-border/30 bg-secondary/10 p-8 text-center">
             <Globe className="h-10 w-10 text-muted-foreground/30" />
             <p className="text-sm font-semibold text-foreground/70">No geographic coordinate fields detected in this result set.</p>
-            <p className="max-w-xs text-xs text-muted-foreground">Query results must contain columns named <code className="rounded bg-secondary px-1">lat</code>/<code className="rounded bg-secondary px-1">latitude</code> and <code className="rounded bg-secondary px-1">lon</code>/<code className="rounded bg-secondary px-1">longitude</code>.</p>
+            <p className="max-w-xs text-xs text-muted-foreground">SkyQuery could not find a valid latitude/longitude pair or range-checked geographic numeric pair in this result set. View the table or include coordinate fields in the query result.</p>
           </div>
         )}
 

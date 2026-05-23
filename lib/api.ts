@@ -84,7 +84,11 @@ export async function executeQuery(
   if (!response.ok) {
     const detail = data?.detail;
     const message = typeof detail === "string" ? detail : detail?.message;
-    throw new Error(message || `API error: ${response.status} ${response.statusText}`);
+    const error: any = new Error(message || detail?.user_message || `API error: ${response.status} ${response.statusText}`);
+    if (detail && typeof detail === "object") {
+      Object.assign(error, detail);
+    }
+    throw error;
   }
 
   return adaptBackendResponse(data);
@@ -182,6 +186,36 @@ export async function refreshSelectedContext() {
 }
 
 function adaptBackendResponse(backendData: any): MockResponse {
+  if (backendData?.error_type === "connector_connection_failed") {
+    const generatedSql = backendData?.generated_sql || backendData?.sql || "";
+    return {
+      summary: backendData.user_message || "The SQL was generated correctly, but SkyQuery could not reach the connected data source.",
+      kpis: [],
+      chartTitle: "Connector unavailable",
+      chartBars: [],
+      tableHeaders: [],
+      tableRows: [],
+      sql: generatedSql,
+      generatedSql,
+      followUps: [],
+      rowCount: 0,
+      resultType: "invalid",
+      rows: [],
+      isMockFallback: false,
+      executionError: backendData.user_message,
+      errorType: backendData.error_type,
+      source: backendData.source || backendData.catalog,
+      suggestedFixes: [
+        "Check Trino container",
+        "Check Postgres container",
+        "Verify connector credentials",
+        "Retry query",
+      ],
+      result_intent: backendData?.result_intent || null,
+      rendering: backendData?.rendering || null,
+    };
+  }
+
   const rows: any[] = backendData?.execution?.rows || backendData?.execution?.preview || [];
   const tableHeaders = rows.length > 0 ? Object.keys(rows[0]) : [];
   const tableRows = rows.map((row) => ({

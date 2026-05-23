@@ -21,7 +21,8 @@ import {
 
 import type { ChatMessage } from "@/app/page"
 import type { MockResponse, ChartBar } from "@/lib/mock-data"
-import { ResultVisualizer } from "./result-visualizer"
+import { ResultVisualizer, parseUserIntent } from "./result-visualizer"
+import { detectGeoCoordinateKeys } from "./geo-map"
 
 interface ChatWorkspaceProps {
   messages: ChatMessage[]
@@ -538,6 +539,22 @@ function MessageResult({
   const selectedHeader = rendering.header || null;
 
   const parsedTabIntent = useMemo(() => {
+    const rows = response.rows && response.rows.length > 0
+      ? response.rows
+      : (response.tableRows || []).map((tr) => {
+          const rowObj: any = {};
+          (response.tableHeaders || []).forEach((header, idx) => {
+            const val = tr.cells[idx];
+            if (val !== undefined) rowObj[header] = val;
+          });
+          return rowObj;
+        });
+    const geoDetection = detectGeoCoordinateKeys(rows, response.tableHeaders || []);
+    const geoIntent = parseUserIntent(userQuery || "") === "geo";
+    const backendGeo =
+      String(rendering.primary_view || rendering.visualization_type || rendering.selected_chart_mode || "").toLowerCase() === "geo" ||
+      Number(rendering.geo_confidence || 0) >= 0.75;
+    if ((geoIntent || backendGeo) && ((geoDetection.latKey && geoDetection.lonKey) || geoDetection.geometryKey) && geoDetection.confidence >= 0.6) return "chart";
     if (rendering.default_tab === "table" || rendering.default_tab === "overview") return "table";
     if (rendering.default_tab === "sql") return "sql";
     if (rendering.default_tab === "export") return "export";
@@ -552,13 +569,15 @@ function MessageResult({
       return "sql";
     }
     return "chart";
-  }, [userQuery, metadataResult, rendering.default_tab]);
+  }, [userQuery, metadataResult, rendering.default_tab, rendering.primary_view, rendering.visualization_type, rendering.selected_chart_mode, rendering.geo_confidence, response.rows, response.tableRows, response.tableHeaders]);
 
   const [activeTab, setActiveTab] = useState<ActiveTab>(parsedTabIntent)
   const [isPinned, setIsPinned] = useState(false)
   const [isRefreshing, setIsRefreshing] = useState(false)
   const [copiedSql, setCopiedSql] = useState(false)
   const [showDiagnostics, setShowDiagnostics] = useState(false)
+  const [tablePage, setTablePage] = useState(0)
+  const [tableRowsPerPage, setTableRowsPerPage] = useState(30)
   const loggedResultKey = useRef<string | null>(null)
 
   useEffect(() => {
@@ -615,6 +634,20 @@ function MessageResult({
       return rowObj;
     });
   }, [response.rows, response.tableHeaders, response.tableRows]);
+
+  const tableRows = response.tableRows || [];
+  const shouldPaginateTable = tableRows.length > 30;
+  const tableTotalPages = Math.max(1, Math.ceil(tableRows.length / tableRowsPerPage));
+  const clampedTablePage = Math.min(tablePage, tableTotalPages - 1);
+  const tablePageStart = clampedTablePage * tableRowsPerPage;
+  const tablePageEnd = Math.min(tablePageStart + tableRowsPerPage, tableRows.length);
+  const visibleTableRows = shouldPaginateTable
+    ? tableRows.slice(tablePageStart, tablePageEnd)
+    : tableRows;
+
+  useEffect(() => {
+    setTablePage(0);
+  }, [messageId, tableRows.length, tableRowsPerPage]);
 
   const intelligentKPIs = useMemo(() => {
     return generateIntelligentKPIs(userQuery, response.tableHeaders || [], rowsToUse, response.kpis || []);
@@ -760,6 +793,65 @@ function MessageResult({
       alert("Could not export chart as image.");
     }
   };
+
+  if ((response as any).errorType === "connector_connection_failed") {
+    const fixes = (response as any).suggestedFixes || [
+      "Check Trino container",
+      "Check Postgres container",
+      "Verify connector credentials",
+      "Retry query",
+    ];
+
+    return (
+      <div className="rounded-xl border border-yellow-500/30 bg-yellow-500/5 p-5 space-y-4 backdrop-blur-sm animate-in fade-in duration-200 select-text">
+        <div className="flex items-start gap-3">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-yellow-500/10 text-yellow-500">
+            <AlertTriangle className="h-5 w-5" />
+          </div>
+          <div className="space-y-1">
+            <h3 className="text-sm font-semibold text-foreground">Data source unavailable</h3>
+            <p className="text-xs text-muted-foreground/90 leading-relaxed">
+              {response.executionError || response.summary}
+            </p>
+          </div>
+        </div>
+
+        <div className="rounded-lg border border-border/40 bg-black/30 p-3">
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Generated SQL</span>
+            <button
+              onClick={() => response.sql && navigator.clipboard.writeText(response.sql)}
+              className="rounded p-1.5 text-muted-foreground hover:bg-secondary/40 hover:text-foreground cursor-pointer"
+              title="Copy SQL"
+            >
+              <Copy className="h-3.5 w-3.5" />
+            </button>
+          </div>
+          <pre className="overflow-x-auto whitespace-pre-wrap font-mono text-xs leading-relaxed text-foreground/85">
+            <code>{response.sql || "-- SQL unavailable"}</code>
+          </pre>
+        </div>
+
+        <div className="grid gap-2 sm:grid-cols-2">
+          {fixes.map((fix: string) => (
+            <div key={fix} className="rounded-lg border border-border/35 bg-secondary/20 px-3 py-2 text-xs text-muted-foreground">
+              {fix}
+            </div>
+          ))}
+        </div>
+
+        {sessionId && messageId && onRefreshQuery && (
+          <button
+            onClick={() => onRefreshQuery(sessionId, messageId, userQuery)}
+            className="inline-flex items-center gap-2 rounded-lg border border-border/40 bg-secondary/40 px-3 py-2 text-xs font-medium text-foreground transition-colors hover:border-primary/30 hover:bg-secondary/70 cursor-pointer"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            Retry query
+          </button>
+        )}
+      </div>
+    );
+  }
 
   if (response.resultType === "invalid") {
     return (
@@ -962,51 +1054,93 @@ function MessageResult({
                   userQuery={userQuery}
                   isMockFallback={response.isMockFallback}
                   mockChartBars={response.chartBars}
+                  rendering={rendering}
+                  queryResultId={messageId}
                 />
               )}
 
               {activeTab === "table" && (
-                <div className="overflow-x-auto select-text">
-                  <table className="w-full text-sm">
-                    <thead>
-                      <tr className="border-b border-border/40">
-                        {response.tableHeaders.map((h) => (
-                          <th
-                            key={h}
-                            className="px-3 py-2 text-left text-xs font-medium text-muted-foreground"
+                <div className="space-y-3 select-text">
+                  {shouldPaginateTable && (
+                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border/30 bg-secondary/10 px-3 py-2">
+                      <span className="text-xs text-muted-foreground">
+                        Showing {tablePageStart + 1}{"\u2013"}{tablePageEnd} of {tableRows.length}
+                      </span>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <label className="flex items-center gap-2 text-xs text-muted-foreground">
+                          Rows
+                          <select
+                            value={tableRowsPerPage}
+                            onChange={(event) => setTableRowsPerPage(Number(event.target.value))}
+                            className="rounded-md border border-border/40 bg-secondary/40 px-2 py-1 text-xs text-foreground outline-none focus:border-primary/40"
                           >
-                            {h}
-                          </th>
-                        ))}
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {response.tableRows.map((row, ri) => (
-                        <motion.tr
-                          key={ri}
-                          className="border-b border-border/30 transition-colors hover:bg-secondary/20"
-                          initial={{ opacity: 0 }}
-                          animate={{ opacity: 1 }}
-                          transition={{ duration: 0.2, delay: ri * 0.03 }}
+                            {[25, 30, 50, 100].map((size) => (
+                              <option key={size} value={size}>{size}</option>
+                            ))}
+                          </select>
+                        </label>
+                        <button
+                          onClick={() => setTablePage((page) => Math.max(0, page - 1))}
+                          disabled={clampedTablePage === 0}
+                          className="rounded-md border border-border/40 bg-secondary/35 px-3 py-1 text-xs text-foreground transition-colors hover:border-primary/30 disabled:cursor-not-allowed disabled:opacity-40"
                         >
-                          {row.cells.map((cell, ci) => (
-                            <td
-                              key={ci}
-                              className={`px-3 py-2.5 ${ci === 0
-                                  ? "font-medium text-foreground"
-                                  : "text-foreground/70"
-                                } ${cell.startsWith("+")
-                                  ? "text-[#10b981]"
-                                  : ""
-                                }`}
+                          Previous
+                        </button>
+                        <button
+                          onClick={() => setTablePage((page) => Math.min(tableTotalPages - 1, page + 1))}
+                          disabled={clampedTablePage >= tableTotalPages - 1}
+                          className="rounded-md border border-border/40 bg-secondary/35 px-3 py-1 text-xs text-foreground transition-colors hover:border-primary/30 disabled:cursor-not-allowed disabled:opacity-40"
+                        >
+                          Next
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                  <div className={shouldPaginateTable ? "max-h-[520px] overflow-auto" : "overflow-x-auto"}>
+                    <table className="w-full text-sm">
+                      <thead>
+                        <tr className="border-b border-border/40">
+                          {response.tableHeaders.map((h) => (
+                            <th
+                              key={h}
+                              className="px-3 py-2 text-left text-xs font-medium text-muted-foreground"
                             >
-                              {cell}
-                            </td>
+                              {h}
+                            </th>
                           ))}
-                        </motion.tr>
-                      ))}
-                    </tbody>
-                  </table>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {visibleTableRows.map((row, ri) => {
+                          const absoluteRowIndex = shouldPaginateTable ? tablePageStart + ri : ri;
+                          return (
+                            <motion.tr
+                              key={absoluteRowIndex}
+                              className="border-b border-border/30 transition-colors hover:bg-secondary/20"
+                              initial={{ opacity: 0 }}
+                              animate={{ opacity: 1 }}
+                              transition={{ duration: 0.2, delay: Math.min(ri * 0.03, 0.3) }}
+                            >
+                              {row.cells.map((cell, ci) => (
+                                <td
+                                  key={ci}
+                                  className={`px-3 py-2.5 ${ci === 0
+                                      ? "font-medium text-foreground"
+                                      : "text-foreground/70"
+                                    } ${String(cell).startsWith("+")
+                                      ? "text-[#10b981]"
+                                      : ""
+                                    }`}
+                                >
+                                  {cell}
+                                </td>
+                              ))}
+                            </motion.tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
               )}
 

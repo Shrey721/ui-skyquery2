@@ -31,6 +31,10 @@ export interface MockResponse {
   rows?: any[]
   isMockFallback?: boolean
   executionError?: string
+  errorType?: string
+  generatedSql?: string
+  source?: string
+  suggestedFixes?: string[]
   result_intent?: any
   rendering?: any
 }

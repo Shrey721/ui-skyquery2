@@ -1,6 +1,6 @@
 "use client"
 
-import React, { useMemo, useState, useEffect } from "react"
+import React, { useMemo, useState, useEffect, useRef } from "react"
 import {
   ResponsiveContainer,
   BarChart,
@@ -19,6 +19,7 @@ import {
 import { motion } from "framer-motion"
 import { BarChart3, LineChart as LineIcon, AlertCircle, Compass, HelpCircle } from "lucide-react"
 import dynamic from "next/dynamic"
+import { detectGeoCoordinateKeys } from "./geo-map"
 
 const GeoMap = dynamic(() => import("./geo-map").then(m => ({ default: m.GeoMap })), { ssr: false })
 
@@ -36,6 +37,8 @@ interface ResultVisualizerProps {
   userQuery?: string
   isMockFallback?: boolean
   mockChartBars?: ChartBar[]
+  rendering?: any
+  queryResultId?: string
 }
 
 interface InferredViz {
@@ -124,12 +127,13 @@ export function inferVisualization(headers: string[], rows: any[]): InferredViz 
   }
 
   // Selector Rule 1: Geospatial Coordinates Detection
-  const geoCols = headers.filter(isGeoColumn)
-  if (geoCols.length > 0) {
+  const geoDetection = detectGeoCoordinateKeys(rows, headers)
+  if (((geoDetection.latKey && geoDetection.lonKey) || geoDetection.geometryKey) && geoDetection.confidence >= 0.6) {
     return {
       type: "geo",
-      xAxisKey: geoCols.find(h => h.toLowerCase().includes("lat") || h.toLowerCase() === "lat") || geoCols[0],
-      yAxisKeys: geoCols.filter(h => h !== (geoCols.find(h => h.toLowerCase().includes("lat") || h.toLowerCase() === "lat") || geoCols[0])),
+      xAxisKey: geoDetection.latKey || geoDetection.geometryKey || undefined,
+      yAxisKeys: geoDetection.lonKey ? [geoDetection.lonKey] : [],
+      subtitle: `${geoDetection.reason}: ${geoDetection.latKey || geoDetection.geometryKey} / ${geoDetection.lonKey || "geometry"}`,
     }
   }
 
@@ -288,8 +292,8 @@ export function getCompatibleVisualizations(headers: string[], rows: any[]): Viz
     list.push("stat")
   }
 
-  const geoCols = headers.filter(isGeoColumn)
-  if (geoCols.length > 0) {
+  const geoDetection = detectGeoCoordinateKeys(rows, headers)
+  if (((geoDetection.latKey && geoDetection.lonKey) || geoDetection.geometryKey) && geoDetection.confidence >= 0.6) {
     list.push("geo")
   }
 
@@ -429,10 +433,15 @@ export function ResultVisualizer({
   userQuery,
   isMockFallback = false,
   mockChartBars = [],
+  rendering,
+  queryResultId,
 }: ResultVisualizerProps) {
   const [mounted, setMounted] = useState(false)
   const [selectedOverride, setSelectedOverride] = useState<VizType | null>(null)
   const [geoMode, setGeoMode] = useState<"query" | "live">("query")
+  const [userManuallySelectedGeoLayer, setUserManuallySelectedGeoLayer] = useState(false)
+  const userManuallySelectedGeoLayerRef = useRef(false)
+  const lastAutoGeoResultRef = useRef<string | null>(null)
 
   useEffect(() => {
     setMounted(true)
@@ -509,6 +518,12 @@ export function ResultVisualizer({
     return getCompatibleVisualizations(headers, rows)
   }, [headers, rows])
 
+  const geoDetection = useMemo(() => detectGeoCoordinateKeys(rows, headers), [rows, headers])
+  const hasGeoPoints = Boolean(((geoDetection.latKey && geoDetection.lonKey) || geoDetection.geometryKey) && geoDetection.confidence >= 0.6)
+  const currentQueryResultId = useMemo(() => {
+    return queryResultId || `${headers.join("|")}:${rows.length}:${JSON.stringify(rows[0] || {})}`
+  }, [queryResultId, headers, rows])
+
   // Parse user query intent and cross-examine compatibility
   const parsedIntent = useMemo(() => {
     if (!userQuery) return null
@@ -517,8 +532,9 @@ export function ResultVisualizer({
 
   const intentIsCompatible = useMemo(() => {
     if (!parsedIntent || parsedIntent === "table") return false
+    if (parsedIntent === "geo") return hasGeoPoints
     return compatibleList.includes(parsedIntent)
-  }, [parsedIntent, compatibleList])
+  }, [parsedIntent, compatibleList, hasGeoPoints])
 
   const showIntentWarning = useMemo(() => {
     return parsedIntent && parsedIntent !== "table" && !intentIsCompatible
@@ -529,14 +545,87 @@ export function ResultVisualizer({
     // 1. If switcher override is selected, use it
     if (selectedOverride) return selectedOverride;
 
-    // 2. If compatible user query intent is present, honor it
+    // 2. If backend or compatible user query intent is geo and coordinates exist, honor it.
+    const renderingView = String(rendering?.primary_view || rendering?.visualization_type || rendering?.selected_chart_mode || "").toLowerCase()
+    const backendGeo = renderingView === "geo" || Number(rendering?.geo_confidence || 0) >= 0.75
+    if ((backendGeo || parsedIntent === "geo" || viz.type === "geo") && hasGeoPoints) {
+      return "geo"
+    }
+
+    // 3. If compatible user query intent is present, honor it
     if (parsedIntent && parsedIntent !== "table" && intentIsCompatible) {
       return parsedIntent;
     }
 
-    // 3. Fall back to inferred type
+    // 4. Fall back to inferred type
     return viz.type === "fallback" ? "bar" : viz.type;
-  }, [selectedOverride, parsedIntent, intentIsCompatible, viz.type])
+  }, [selectedOverride, parsedIntent, intentIsCompatible, viz.type, rendering, hasGeoPoints])
+
+  useEffect(() => {
+    const selectedBefore = geoMode
+    const isNewResult = lastAutoGeoResultRef.current !== currentQueryResultId
+    const shouldApply = renderType === "geo" &&
+      hasGeoPoints &&
+      (isNewResult || lastAutoGeoResultRef.current === null) &&
+      !userManuallySelectedGeoLayerRef.current
+
+    let reason = "skipped"
+    if (renderType !== "geo") {
+      reason = "not_geo_visualization"
+    } else if (!hasGeoPoints) {
+      reason = "no_geo_points"
+    } else if (userManuallySelectedGeoLayerRef.current && !isNewResult) {
+      reason = "user_selected_layer_for_current_result"
+    } else if (!isNewResult) {
+      reason = "already_applied_for_result"
+    }
+
+    if (isNewResult) {
+      userManuallySelectedGeoLayerRef.current = false
+      setUserManuallySelectedGeoLayer(false)
+    }
+
+    if (renderType === "geo" && hasGeoPoints && isNewResult) {
+      reason = "new_geo_result_default_query_result"
+      lastAutoGeoResultRef.current = currentQueryResultId
+      setGeoMode("query")
+    } else if (shouldApply) {
+      reason = "initial_geo_result_default_query_result"
+      lastAutoGeoResultRef.current = currentQueryResultId
+      setGeoMode("query")
+    }
+
+    console.log("autoGeoEffect fired", {
+      queryResultId: currentQueryResultId,
+      selectedGeoLayerBefore: selectedBefore === "query" ? "query_result" : "live_airspace",
+      selectedGeoLayerAfter: shouldApply || (renderType === "geo" && hasGeoPoints && isNewResult) ? "query_result" : (geoMode === "query" ? "query_result" : "live_airspace"),
+      userManuallySelectedGeoLayer: userManuallySelectedGeoLayerRef.current,
+      reason,
+    })
+  }, [renderType, hasGeoPoints, currentQueryResultId, geoMode])
+
+  const handleGeoModeChange = (nextMode: "query" | "live") => {
+    userManuallySelectedGeoLayerRef.current = true
+    setUserManuallySelectedGeoLayer(true)
+    setGeoMode(nextMode)
+    console.log("Geo layer manually selected", {
+      queryResultId: currentQueryResultId,
+      selectedGeoLayer: nextMode === "query" ? "query_result" : "live_airspace",
+      userManuallySelectedGeoLayer: true,
+    })
+  }
+
+  useEffect(() => {
+    console.log("Visualization diagnostics", {
+      visualization_type: renderType,
+      selected_default_tab: "chart",
+      selected_chart_mode: renderType,
+      geo_points_detected: hasGeoPoints ? rows.length : 0,
+      query_result_layer_active: renderType === "geo" && geoMode === "query",
+      userManuallySelectedGeoLayer,
+      geo_detection: geoDetection,
+    })
+  }, [renderType, hasGeoPoints, rows.length, geoMode, geoDetection, userManuallySelectedGeoLayer])
 
   // Compute exact coordinates/keys for the rendering type selected
   const activeVizKeys = useMemo(() => {
@@ -608,10 +697,9 @@ export function ResultVisualizer({
     const geoCols = headers.filter(isGeoColumn)
 
     if (renderType === "geo") {
-      const latCol = geoCols.find(h => h.toLowerCase().includes("lat") || h.toLowerCase() === "lat") || geoCols[0] || headers[0]
       return {
-        xAxisKey: latCol,
-        yAxisKeys: geoCols.filter(h => h !== latCol),
+        xAxisKey: geoDetection.latKey || headers[0],
+        yAxisKeys: geoDetection.lonKey ? [geoDetection.lonKey] : [],
       }
     }
 
@@ -650,7 +738,7 @@ export function ResultVisualizer({
       xAxisKey: undefined,
       yAxisKeys: undefined,
     }
-  }, [renderType, viz, headers, data])
+  }, [renderType, viz, headers, data, geoDetection])
 
   const finalTitle = useMemo(() => {
     if (userQuery) {
@@ -741,7 +829,7 @@ export function ResultVisualizer({
           </button>
           {allSwitchers.map((item) => {
             const isCompatible = compatibleList.includes(item.type)
-            const isActive = selectedOverride === item.type || (selectedOverride === null && viz.type === item.type)
+            const isActive = selectedOverride === item.type || (selectedOverride === null && renderType === item.type)
             return (
               <button
                 key={item.type}
@@ -1045,7 +1133,8 @@ export function ResultVisualizer({
           rows={rows}
           headers={headers}
           mode={geoMode}
-          onModeChange={setGeoMode}
+          onModeChange={handleGeoModeChange}
+          queryResultId={currentQueryResultId}
         />
       )}
 

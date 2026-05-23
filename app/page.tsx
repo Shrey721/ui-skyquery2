@@ -170,7 +170,34 @@ function buildPreviousQueryContext(session?: ChatSession | null, actionContext?:
   }
 }
 
-function buildBackendErrorResponse(errorMsg: string): MockResponse {
+function buildBackendErrorResponse(errorMsg: string, error?: any): MockResponse {
+  if (error?.error_type === "connector_connection_failed") {
+    const generatedSql = error.generated_sql || error.sql || "";
+    return {
+      summary: error.user_message || "The SQL was generated correctly, but SkyQuery could not reach the connected data source.",
+      kpis: [],
+      chartTitle: "Connector unavailable",
+      chartBars: [],
+      tableHeaders: [],
+      tableRows: [],
+      sql: generatedSql,
+      generatedSql,
+      followUps: [],
+      rowCount: 0,
+      resultType: "invalid",
+      isMockFallback: false,
+      executionError: error.user_message || errorMsg,
+      errorType: error.error_type,
+      source: error.source || error.catalog,
+      suggestedFixes: [
+        "Check Trino container",
+        "Check Postgres container",
+        "Verify connector credentials",
+        "Retry query",
+      ],
+    }
+  }
+
   return {
     summary: "The backend could not complete this query. Review the diagnostics below and adjust the request.",
     kpis: [],
@@ -558,7 +585,7 @@ export default function SkyQueryApp() {
               executionError: "Live Copilot session expired or unavailable. Please reconnect authentication."
             };
           } else {
-            responseObj = buildBackendErrorResponse(errorMsg);
+            responseObj = buildBackendErrorResponse(errorMsg, error);
           }
 
           setSessions((prev) =>
@@ -698,7 +725,7 @@ export default function SkyQueryApp() {
             executionError: "Live Copilot session expired or unavailable. Please reconnect authentication."
           };
         } else {
-          responseObj = buildBackendErrorResponse(errorMsg);
+          responseObj = buildBackendErrorResponse(errorMsg, error);
         }
 
         setSessions((prev) =>
