@@ -9,13 +9,23 @@ import { ChatSidebar } from "@/components/chat-sidebar"
 import { ChatWorkspace } from "@/components/chat-workspace"
 import { ChatInputBar } from "@/components/chat-input-bar"
 import { ThinkingTransition } from "@/components/thinking-transition"
-import { pickMockResponse } from "@/lib/mock-data"
 import { executeQuery, getCurrentUser, getGithubLoginUrl, logoutUser, getActiveConnection, getMetadataSchema, testConnection, fullConnect, discoverMetadata, disconnectConnection, discoverSources, saveSelectedSources, refreshSelectedContext } from "@/lib/api"
 import { SkyQueryLogo } from "@/components/skyquery-logo"
 import { ThemeToggle } from "@/components/theme-toggle"
 import { AuthGate } from "@/components/auth-gate"
 import { ConnectionSetup } from "@/components/connection-setup"
 import type { MockResponse } from "@/lib/mock-data"
+
+type QueryContext = {
+  action_type?: string
+  action_label?: string
+  previous_question?: string
+  previous_result_intent?: any
+  previous_sql?: string
+  previous_columns?: string[]
+  previous_rows?: any[]
+  metadata_context?: any
+}
 
 
 export interface ChatMessage {
@@ -25,6 +35,7 @@ export interface ChatMessage {
   timestamp: string
   isLoading: boolean
   attachedCSV?: { name: string; headers: string[]; rows: any[] } | null
+  queryContext?: QueryContext | null
 }
 
 export interface ChatSession {
@@ -36,9 +47,16 @@ export interface ChatSession {
 
 type AppPhase = "loading" | "auth" | "connection" | "landing" | "thinking" | "workspace"
 
-function validateQuery(query: string, schemaMetadata: any): boolean {
+function isMetadataContext(context?: QueryContext | null): boolean {
+  const intent = context?.previous_result_intent
+  const category = typeof intent === "string" ? intent : intent?.category
+  return category === "metadata"
+}
+
+function validateQuery(query: string, schemaMetadata: any, queryContext?: QueryContext | null): boolean {
   const trimmed = query.trim();
   if (trimmed.length < 3) return false;
+  if (isMetadataContext(queryContext)) return true;
 
   const words = trimmed.toLowerCase()
     .replace(/[^a-z0-9\s]/g, "") // remove punctuation
@@ -134,6 +152,39 @@ function generateSessionTitle(query: string): string {
   }
 
   return title;
+}
+
+function buildPreviousQueryContext(session?: ChatSession | null, actionContext?: QueryContext | null): QueryContext | null {
+  const previous = session?.messages?.slice().reverse().find((message) => message.response)
+  if (!previous?.response && !actionContext) return null
+
+  const response: any = previous?.response || {}
+  return {
+    ...(actionContext || {}),
+    previous_question: actionContext?.previous_question || previous?.query,
+    previous_result_intent: actionContext?.previous_result_intent || response.result_intent || response.rendering?.mode,
+    previous_sql: actionContext?.previous_sql || response.sql,
+    previous_columns: actionContext?.previous_columns || response.tableHeaders || [],
+    previous_rows: actionContext?.previous_rows || (response.rows || []).slice(0, 25),
+    metadata_context: actionContext?.metadata_context || response.rendering?.metadata_context,
+  }
+}
+
+function buildBackendErrorResponse(errorMsg: string): MockResponse {
+  return {
+    summary: "The backend could not complete this query. Review the diagnostics below and adjust the request.",
+    kpis: [],
+    chartTitle: "Query Error",
+    chartBars: [],
+    tableHeaders: [],
+    tableRows: [],
+    sql: "",
+    followUps: [],
+    rowCount: 0,
+    resultType: "invalid",
+    isMockFallback: false,
+    executionError: errorMsg,
+  }
 }
 
 export default function SkyQueryApp() {
@@ -326,15 +377,23 @@ export default function SkyQueryApp() {
   };
 
   const addMessageToSession = useCallback(
-    (sessionId: string, query: string, attachedCSV?: { name: string; headers: string[]; rows: any[] } | null) => {
+    (
+      sessionId: string,
+      query: string,
+      attachedCSV?: { name: string; headers: string[]; rows: any[] } | null,
+      actionContext?: QueryContext | null
+    ) => {
       const messageId = `msg-${Date.now()}`
+      const currentSess = sessions.find((s) => s.id === sessionId)
+      const queryContext = buildPreviousQueryContext(currentSess, actionContext)
       const newMessage: ChatMessage = {
         id: messageId,
         query,
         response: null,
         timestamp: new Date().toISOString(),
         isLoading: true,
-        attachedCSV
+        attachedCSV,
+        queryContext,
       }
 
       setSessions((prev) =>
@@ -348,7 +407,7 @@ export default function SkyQueryApp() {
       // Start API call, fallback to mock data
       const runQuery = async () => {
         // Validation check
-        const isValid = validateQuery(query, schemaMetadata);
+        const isValid = validateQuery(query, schemaMetadata, queryContext);
         if (!isValid) {
           const invalidResponse: MockResponse = {
             summary: "I couldnâ€™t understand this query. Try asking about flights, airports, weather, or radar tracks.",
@@ -463,7 +522,7 @@ export default function SkyQueryApp() {
         }
 
         try {
-          const apiResponse = await executeQuery(query, sessionId, csvFile);
+          const apiResponse = await executeQuery(query, sessionId, csvFile, queryContext);
           setSessions((prev) =>
             prev.map((s) =>
               s.id === sessionId
@@ -499,10 +558,7 @@ export default function SkyQueryApp() {
               executionError: "Live Copilot session expired or unavailable. Please reconnect authentication."
             };
           } else {
-            const mockResponse = pickMockResponse(query);
-            mockResponse.isMockFallback = true;
-            mockResponse.executionError = errorMsg;
-            responseObj = mockResponse;
+            responseObj = buildBackendErrorResponse(errorMsg);
           }
 
           setSessions((prev) =>
@@ -546,6 +602,7 @@ export default function SkyQueryApp() {
         const currentSess = sessions.find((s) => s.id === sessionId);
         const msgObj = currentSess?.messages.find((m) => m.id === messageId);
         const attachedCSV = msgObj?.attachedCSV || null;
+        const queryContext = msgObj?.queryContext || buildPreviousQueryContext(currentSess);
 
         const queryLower = query.toLowerCase();
         const hasCsvWord = queryLower.includes("csv") || queryLower.includes("attachment") || queryLower.includes("uploaded") || (attachedCSV && queryLower.includes(attachedCSV.name.toLowerCase().split(".")[0]));
@@ -607,7 +664,7 @@ export default function SkyQueryApp() {
           return;
         }
 
-        const apiResponse = await executeQuery(query, sessionId, attachedCSV);
+        const apiResponse = await executeQuery(query, sessionId, attachedCSV, queryContext);
         setSessions((prev) =>
           prev.map((s) =>
             s.id === sessionId
@@ -641,10 +698,7 @@ export default function SkyQueryApp() {
             executionError: "Live Copilot session expired or unavailable. Please reconnect authentication."
           };
         } else {
-          const mockResponse = pickMockResponse(query);
-          mockResponse.isMockFallback = true;
-          mockResponse.executionError = errorMsg;
-          responseObj = mockResponse;
+          responseObj = buildBackendErrorResponse(errorMsg);
         }
 
         setSessions((prev) =>
@@ -773,9 +827,9 @@ export default function SkyQueryApp() {
   }, [])
 
   const handleFollowUp = useCallback(
-    (text: string) => {
+    (text: string, actionContext?: QueryContext | null) => {
       if (currentSessionId) {
-        addMessageToSession(currentSessionId, text)
+        addMessageToSession(currentSessionId, text, null, actionContext)
       }
     },
     [currentSessionId, addMessageToSession]

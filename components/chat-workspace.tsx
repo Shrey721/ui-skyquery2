@@ -25,13 +25,44 @@ import { ResultVisualizer } from "./result-visualizer"
 
 interface ChatWorkspaceProps {
   messages: ChatMessage[]
-  onFollowUp: (text: string) => void
+  onFollowUp: (text: string, context?: any) => void
   schemaMetadata?: any
   sessionId: string
   onRefreshQuery?: (sessionId: string, messageId: string, query: string) => void
 }
 
 type ActiveTab = "chart" | "table" | "sql" | "export"
+
+const METADATA_RESULT_COLUMNS = new Set([
+  "table_count",
+  "table_name",
+  "table_schema",
+  "table_catalog",
+  "schema_name",
+  "catalog_name",
+  "column_name",
+  "data_type",
+])
+
+function isMetadataResult(response: MockResponse): boolean {
+  const intent = (response as any).result_intent
+  const category = typeof intent === "string" ? intent : intent?.category
+  if (category === "metadata") return true
+
+  return (response.tableHeaders || []).some((header) =>
+    METADATA_RESULT_COLUMNS.has(header.toLowerCase())
+  )
+}
+
+function normalizeInsightCards(cards: any[] | undefined) {
+  if (!Array.isArray(cards)) return []
+  return cards
+    .map((card) => ({
+      title: String(card?.title || "Insight"),
+      body: String(card?.body || card?.text || ""),
+    }))
+    .filter((card) => card.body)
+}
 
 function barColor(color: ChartBar["color"]): string {
   switch (color) {
@@ -495,14 +526,23 @@ function MessageResult({
 }: {
   response: MockResponse
   isLatest: boolean
-  onFollowUp: (text: string) => void
+  onFollowUp: (text: string, context?: any) => void
   schemaMetadata?: any
   userQuery: string
   sessionId?: string
   messageId?: string
   onRefreshQuery?: (sessionId: string, messageId: string, query: string) => void
 }) {
+  const rendering = (response as any).rendering || {};
+  const metadataResult = isMetadataResult(response);
+  const selectedHeader = rendering.header || null;
+
   const parsedTabIntent = useMemo(() => {
+    if (rendering.default_tab === "table" || rendering.default_tab === "overview") return "table";
+    if (rendering.default_tab === "sql") return "sql";
+    if (rendering.default_tab === "export") return "export";
+    if (rendering.default_tab === "chart") return "chart";
+    if (metadataResult) return "table";
     if (!userQuery) return "chart";
     const q = userQuery.toLowerCase();
     if (q.includes("table") || q.includes("raw") || q.includes("rows") || q.includes("records")) {
@@ -512,21 +552,46 @@ function MessageResult({
       return "sql";
     }
     return "chart";
-  }, [userQuery]);
+  }, [userQuery, metadataResult, rendering.default_tab]);
 
   const [activeTab, setActiveTab] = useState<ActiveTab>(parsedTabIntent)
   const [isPinned, setIsPinned] = useState(false)
   const [isRefreshing, setIsRefreshing] = useState(false)
   const [copiedSql, setCopiedSql] = useState(false)
   const [showDiagnostics, setShowDiagnostics] = useState(false)
+  const loggedResultKey = useRef<string | null>(null)
+
+  useEffect(() => {
+    setActiveTab(parsedTabIntent)
+  }, [parsedTabIntent, messageId])
 
   const dynamicFollowUps = useMemo(() => {
+    const backendChips = rendering.followup_chips || rendering.followups;
+    if (Array.isArray(backendChips) && backendChips.length > 0) return backendChips;
+    if (metadataResult) return [];
+    if (response.followUps && response.followUps.length > 0) return response.followUps;
     return generateFollowUpsFromMetadata(userQuery, response.sql || "", response.tableHeaders || [], schemaMetadata);
-  }, [userQuery, response.sql, response.tableHeaders, schemaMetadata]);
+  }, [userQuery, response.sql, response.tableHeaders, schemaMetadata, response.followUps, metadataResult, rendering.followup_chips, rendering.followups]);
+
+  const buildFollowUpContext = (label: string) => ({
+    action_type: metadataResult
+      ? `metadata_${label.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "")}`
+      : "analytics_followup",
+    action_label: label,
+    previous_question: userQuery,
+    previous_result_intent: (response as any).result_intent || (metadataResult ? { category: "metadata" } : undefined),
+    previous_sql: response.sql,
+    previous_columns: response.tableHeaders || [],
+    previous_rows: rowsToUse.slice(0, 25),
+    metadata_context: rendering.metadata_context,
+  });
 
   const relaxedFollowUps = useMemo(() => {
+    const backendChips = rendering.followup_chips || rendering.followups;
+    if (Array.isArray(backendChips) && backendChips.length > 0) return backendChips;
+    if (metadataResult) return ["List available tables", "Inspect columns", "Preview sample rows"];
     return generateRelaxedFilterFollowUps(userQuery);
-  }, [userQuery]);
+  }, [userQuery, metadataResult, rendering.followup_chips, rendering.followups]);
 
   const tabs: { key: ActiveTab; label: string; icon: typeof BarChart3 }[] = [
     { key: "chart", label: "chart", icon: BarChart3 },
@@ -557,8 +622,44 @@ function MessageResult({
 
   const insightData = useMemo(() => {
     if (rowsToUse.length === 0) return null;
-    return generateInsightPanel(userQuery, response.tableHeaders || [], rowsToUse, response.summary);
-  }, [userQuery, response.tableHeaders, rowsToUse, response.summary]);
+    if (metadataResult) {
+      const cards = normalizeInsightCards(rendering.insight_cards);
+      return {
+        keyInsight: cards[0]?.body || response.summary || "Schema discovery results are available.",
+        possibleReason: rendering.possible_reason || "This result was generated from connected catalog/schema metadata.",
+        suggestedFollowUp: rendering.suggested_followup || "List available tables, inspect columns, or preview sample rows.",
+      };
+    }
+    const generated = generateInsightPanel(userQuery, response.tableHeaders || [], rowsToUse, response.summary);
+    return {
+      ...generated,
+      possibleReason: rendering.possible_reason || generated.possibleReason,
+      suggestedFollowUp: rendering.suggested_followup || generated.suggestedFollowUp,
+    };
+  }, [userQuery, response.tableHeaders, rowsToUse, response.summary, metadataResult, rendering.insight_cards, rendering.possible_reason, rendering.suggested_followup]);
+
+  const selectedInsightCards = useMemo(() => {
+    const backendCards = normalizeInsightCards(rendering.insight_cards);
+    if (backendCards.length > 0) return backendCards;
+    if (!insightData) return [];
+    return [
+      { title: "Key Insight", body: insightData.keyInsight },
+      { title: "Possible Reason", body: insightData.possibleReason },
+      { title: "Suggested Follow-up", body: insightData.suggestedFollowUp },
+    ];
+  }, [rendering.insight_cards, insightData]);
+
+  useEffect(() => {
+    const resultKey = messageId || `${response.sql || ""}:${response.summary || ""}:${response.rowCount || 0}`;
+    if (loggedResultKey.current === resultKey) return;
+    loggedResultKey.current = resultKey;
+    console.log({
+      result_intent: (response as any).result_intent,
+      rendering: (response as any).rendering,
+      selectedHeader,
+      selectedInsightCards,
+    });
+  }, [messageId, response, selectedHeader, selectedInsightCards]);
 
   const handleExportCSV = () => {
     if (!response.tableHeaders || rowsToUse.length === 0) return;
@@ -705,7 +806,7 @@ function MessageResult({
         animate={{ opacity: 1 }}
         transition={{ duration: 0.3 }}
       >
-        {generateContextualSummary(userQuery, response.tableHeaders || [], response.rowCount || 0, intelligentKPIs, response.summary)}
+        {selectedHeader || generateContextualSummary(userQuery, response.tableHeaders || [], response.rowCount || 0, intelligentKPIs, response.summary)}
       </motion.p>
 
       {response.executionError && (
@@ -752,7 +853,7 @@ function MessageResult({
               {relaxedFollowUps.map((f) => (
                 <button
                   key={f}
-                  onClick={() => onFollowUp(f)}
+                  onClick={() => onFollowUp(f, buildFollowUpContext(f))}
                   className="rounded-full border border-border/40 bg-secondary/35 hover:bg-secondary/70 hover:border-primary/20 px-3.5 py-1.5 text-xs text-muted-foreground transition-all cursor-pointer"
                 >
                   {f}
@@ -980,7 +1081,7 @@ function MessageResult({
             </div>
 
             {/* Insight Panel */}
-            {insightData && (
+            {selectedInsightCards.length > 0 && (
               <div className="border-t border-border/30 bg-primary/[0.01] p-4 space-y-3">
                 <div className="flex items-center gap-1.5 text-[10px] font-semibold text-primary uppercase tracking-wider">
                   <Sparkles className="h-3.5 w-3.5" />
@@ -988,18 +1089,12 @@ function MessageResult({
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
-                  <div className="space-y-1 bg-secondary/10 rounded-lg p-3 border border-border/10">
-                    <span className="font-semibold text-foreground block">Key Insight</span>
-                    <p className="text-muted-foreground leading-relaxed">{insightData.keyInsight}</p>
-                  </div>
-                  <div className="space-y-1 bg-secondary/10 rounded-lg p-3 border border-border/10">
-                    <span className="font-semibold text-foreground block">Possible Reason</span>
-                    <p className="text-muted-foreground leading-relaxed">{insightData.possibleReason}</p>
-                  </div>
-                  <div className="space-y-1 bg-secondary/10 rounded-lg p-3 border border-border/10">
-                    <span className="font-semibold text-foreground block">Suggested Follow-up</span>
-                    <p className="text-muted-foreground leading-relaxed">{insightData.suggestedFollowUp}</p>
-                  </div>
+                  {selectedInsightCards.map((card) => (
+                    <div key={`${card.title}-${card.body}`} className="space-y-1 bg-secondary/10 rounded-lg p-3 border border-border/10">
+                      <span className="font-semibold text-foreground block">{card.title}</span>
+                      <p className="text-muted-foreground leading-relaxed">{card.body}</p>
+                    </div>
+                  ))}
                 </div>
               </div>
             )}
@@ -1018,7 +1113,7 @@ function MessageResult({
           {dynamicFollowUps.map((fu) => (
             <button
               key={fu}
-              onClick={() => onFollowUp(fu)}
+              onClick={() => onFollowUp(fu, buildFollowUpContext(fu))}
               className="flex items-center gap-1.5 rounded-full border border-border/40 bg-secondary/30 px-3.5 py-1.5 text-xs text-muted-foreground transition-all hover:border-primary/30 hover:bg-secondary/50 hover:text-white"
             >
               {fu}

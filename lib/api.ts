@@ -47,9 +47,13 @@ async function fetchWithHandler(url: string, options: RequestInit = {}) {
 export async function executeQuery(
   question: string,
   sessionId?: string,
-  csvContext?: { name: string; headers: string[]; rows: any[] } | null
+  csvContext?: { name: string; headers: string[]; rows: any[] } | null,
+  queryContext?: any
 ): Promise<MockResponse> {
   const body: any = { question, session_id: sessionId };
+  if (queryContext) {
+    body.query_context = queryContext;
+  }
   if (csvContext) {
     body.csvContext = {
       name: csvContext.name,
@@ -183,6 +187,8 @@ function adaptBackendResponse(backendData: any): MockResponse {
   const tableRows = rows.map((row) => ({
     cells: tableHeaders.map((header) => String(row[header])),
   }));
+  const rendering = backendData?.rendering || backendData?.execution?.rendering || null;
+  const resultIntent = backendData?.result_intent || backendData?.metadata?.result_intent || null;
 
   let summaryText = "Query execution successful.";
   if (typeof backendData?.summary === "string") {
@@ -204,9 +210,11 @@ function adaptBackendResponse(backendData: any): MockResponse {
     tableHeaders,
     tableRows,
     sql: backendData?.sql || "-- No SQL returned",
-    followUps: ["How can I refine this?", "Export as CSV"],
+    followUps: rendering?.followup_chips || rendering?.followups || ["How can I refine this?", "Export as CSV"],
     rowCount: rows.length,
-    resultType: "rows",
+    resultType: rendering?.chart_default_active ? "chart" : "rows",
     rows,
+    result_intent: resultIntent,
+    rendering,
   };
 }
