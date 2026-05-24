@@ -727,7 +727,7 @@ export default function SkyQueryApp() {
         }
 
         try {
-          const apiResponse = await executeQuery(query, sessionId, csvFile, queryContext, controller.signal);
+          const apiResponse = await executeQuery(query, sessionId, csvFile, queryContext, controller.signal, requestId);
           if (!isActiveQuery(requestId, messageId)) {
             console.log("stale_response_ignored", { requestId, messageId, source: "api_success" })
             return
@@ -897,7 +897,7 @@ export default function SkyQueryApp() {
           return;
         }
 
-        const apiResponse = await executeQuery(query, sessionId, attachedCSV, queryContext, controller.signal);
+        const apiResponse = await executeQuery(query, sessionId, attachedCSV, queryContext, controller.signal, requestId);
         if (!isActiveQuery(requestId, messageId)) {
           console.log("stale_response_ignored", { requestId, messageId, source: "refresh_api_success" })
           return

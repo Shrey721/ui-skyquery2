@@ -37,6 +37,7 @@ export interface MockResponse {
   suggestedFixes?: string[]
   result_intent?: any
   rendering?: any
+  requestId?: string
 }
 
 

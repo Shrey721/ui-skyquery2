@@ -49,9 +49,10 @@ export async function executeQuery(
   sessionId?: string,
   csvContext?: { name: string; headers: string[]; rows: any[] } | null,
   queryContext?: any,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  requestId?: string
 ): Promise<MockResponse> {
-  const body: any = { question, session_id: sessionId };
+  const body: any = { question, session_id: sessionId, request_id: requestId };
   if (queryContext) {
     body.query_context = queryContext;
   }
@@ -264,5 +265,6 @@ function adaptBackendResponse(backendData: any): MockResponse {
     rows,
     result_intent: resultIntent,
     rendering,
+    requestId: backendData?.requestId,
   };
 }

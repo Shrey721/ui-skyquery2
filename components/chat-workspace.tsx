@@ -130,14 +130,27 @@ function describeBarAvailability(headers: string[], rows: any[], supported: Char
   return `false: text_dimensions=${textHeaders.length}, numeric_measures=${numericHeaders.length}`
 }
 
-function isMetadataResult(response: MockResponse): boolean {
+function isMetadataResult(response: MockResponse, rows?: any[], headersOverride?: string[]): boolean {
   const intent = (response as any).result_intent
   const category = typeof intent === "string" ? intent : intent?.category
   if (category === "metadata") return true
+  const rendering = (response as any).rendering
+  if (rendering?.mode === "metadata" || rendering?.template_source === "metadata_result_rendering") return true
 
-  return (response.tableHeaders || []).some((header) =>
-    METADATA_RESULT_COLUMNS.has(header.toLowerCase())
-  )
+  const headers = (headersOverride || response.tableHeaders || []).map((header) => String(header).toLowerCase())
+  const metadataHits = headers.filter((header) => METADATA_RESULT_COLUMNS.has(header))
+  const hasCatalogSchemaTableShape =
+    (headers.includes("table_catalog") || headers.includes("catalog_name") || headers.includes("catalog")) &&
+    (headers.includes("table_schema") || headers.includes("schema_name") || headers.includes("schema")) &&
+    (headers.includes("table_name") || headers.includes("column_name"))
+  const hasColumnMetadataShape = headers.includes("column_name") && headers.includes("data_type")
+  const hasStructuralTableShape = headers.includes("table_name") && (headers.includes("column_count") || headers.includes("table_count"))
+  const nonIndexHeaders = headers.filter((header) => header !== "__row_index")
+  const metadataRatio = nonIndexHeaders.length > 0 ? metadataHits.length / nonIndexHeaders.length : 0
+  const rowSample = rows || response.rows || []
+  const lowCardinalityStructuralResult = rowSample.length <= 250 && metadataRatio >= 0.6
+
+  return hasCatalogSchemaTableShape || hasColumnMetadataShape || hasStructuralTableShape || lowCardinalityStructuralResult
 }
 
 function normalizeInsightCards(cards: any[] | undefined) {
@@ -635,6 +648,7 @@ function MessageResult({
           return rowObj;
         });
     const headers = response.tableHeaders || [];
+    const metadataStyleResult = isMetadataResult(response, rows, headers);
     const explicitIntent = detectVisualizationIntent(userQuery || "");
     const userRequestedChart = explicitIntent.type && explicitIntent.type !== "table"
       ? explicitIntent.type as ChartSubtype
@@ -677,6 +691,9 @@ function MessageResult({
         finalActiveTab = "table";
         fallbackReason = "explicit_chart_fields_unavailable";
       }
+    } else if (metadataStyleResult && !explicitIntent.explicit) {
+      finalActiveTab = "table";
+      fallbackReason = "metadata_style_result_defaults_to_table";
     } else if (backendChartSuggestion && compatible(backendChartSuggestion)) {
       finalActiveTab = "chart";
       finalChartSubtype = backendChartSuggestion;
@@ -690,7 +707,7 @@ function MessageResult({
     } else if (rendering.default_tab === "chart" && compatible(resultShapeChartType)) {
       finalActiveTab = "chart";
       finalChartSubtype = resultShapeChartType;
-    } else if (metadataResult) {
+    } else if (metadataStyleResult) {
       finalActiveTab = "table";
       fallbackReason = "metadata_result_defaults_to_table";
     } else if (isPlainTableIntent(userQuery || "")) {
@@ -717,6 +734,8 @@ function MessageResult({
       supported_chart_types: compatibleCharts,
       backend_chart_suggestion: backendChartSuggestion,
       result_shape_chart_type: resultShapeChartType,
+      metadata_style_result_detected: metadataStyleResult,
+      metadata_default_table_applied: metadataStyleResult && finalActiveTab === "table" && !explicitIntent.explicit,
       final_active_tab: finalActiveTab,
       final_default_chart_type: finalChartSubtype,
       final_chart_subtype: finalChartSubtype,
@@ -728,7 +747,6 @@ function MessageResult({
     return { activeTab: finalActiveTab, chartSubtype: finalChartSubtype, fallbackReason };
   }, [
     userQuery,
-    metadataResult,
     rendering,
     response,
     response.rows,
