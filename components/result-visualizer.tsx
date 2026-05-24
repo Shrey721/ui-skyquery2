@@ -157,11 +157,16 @@ export function detectVisualizationIntent(userQuery: string): VisualizationInten
 
   if (hasVizTerm(tokens, ["bar", "column", "histogram", "barchart", "barchrt"]) || /\bbar\s*(chart|graph|plot)?\b/.test(q)) score("bar", 0.85, "bar")
   if (/\b(compare|comparison|comparing|ranking|ranked|top|bottom|breakdown|by\s+\w+)\b/.test(q)) score("bar", 0.55, "comparison")
-  if (hasVizTerm(tokens, ["line", "trend", "trends", "timeline"]) || /\b(over\s+time|time\s+series)\b/.test(q)) score("line", 0.8, "trend")
+  if (/\bline\s*(chart|graph|plot)\b/.test(q)) score("line", 1.05, "line")
+  else if (hasVizTerm(tokens, ["line", "trend", "trends", "timeline"]) || /\b(over\s+time|time\s+series)\b/.test(q)) score("line", 0.8, "trend")
   if (hasVizTerm(tokens, ["scatter", "scater", "correlation", "relationship"]) || /\b(vs|versus|relationship)\b/.test(q)) score("scatter", 0.85, "scatter")
   if (hasVizTerm(tokens, ["heatmap", "intensity", "matrix"])) score("heatmap", 0.85, "heatmap")
-  if (hasVizTerm(tokens, ["map", "geo", "geographic", "location", "coordinate"])) score("geo", 0.85, "geo")
-  if (hasVizTerm(tokens, ["card", "kpi", "stat", "summary"]) || /\bsummary\s+metric\b/.test(q)) score("stat", 0.85, "stat")
+  if (hasVizTerm(tokens, ["map", "geo", "geographic", "location", "locations", "coordinate", "coordinates", "spatial"])) score("geo", 0.85, "geo")
+  if (
+    hasVizTerm(tokens, ["card", "kpi", "summary"]) ||
+    tokens.some(token => ["stat", "stats", "statistic", "statistics"].includes(token)) ||
+    /\bsummary\s+metric\b/.test(q)
+  ) score("stat", 0.85, "stat")
   if (hasVizTerm(tokens, ["diagram", "diagarm"])) {
     addTerm("diagram")
     if (scores.line === 0 && scores.bar === 0 && scores.geo === 0 && scores.scatter === 0 && scores.heatmap === 0) scores.bar += 0.35
@@ -185,6 +190,12 @@ export function detectVisualizationIntent(userQuery: string): VisualizationInten
 // Parse user query to extract specific visualization intent
 export function parseUserIntent(userQuery: string): VizType | "table" | null {
   return detectVisualizationIntent(userQuery).type
+}
+
+export function detectLiveAirspaceIntent(userQuery: string): boolean {
+  const q = userQuery.toLowerCase()
+  return /\b(live|realtime|real-time)\b.*\b(airspace|aircraft|radar|flights?)\b/.test(q) ||
+    /\b(airspace|aircraft|radar|flights?)\b.*\b(live|realtime|real-time)\b/.test(q)
 }
 
 // Smart type inference engine inspecting values, naming conventions, and shapes
@@ -672,6 +683,7 @@ export function ResultVisualizer({
 }: ResultVisualizerProps) {
   const [mounted, setMounted] = useState(false)
   const [selectedOverride, setSelectedOverride] = useState<VizType | null>(null)
+  const [autoModeForced, setAutoModeForced] = useState(false)
   const [geoMode, setGeoMode] = useState<"query" | "live">("query")
   const [userManuallySelectedGeoLayer, setUserManuallySelectedGeoLayer] = useState(false)
   const [chartLimit, setChartLimit] = useState<10 | 25 | "all">(25)
@@ -702,6 +714,7 @@ export function ResultVisualizer({
   // Reset override selection when result dataset updates
   useEffect(() => {
     setSelectedOverride(null)
+    setAutoModeForced(false)
     setChartLimit(25)
     setSortChartByMetric(true)
   }, [rows])
@@ -763,6 +776,7 @@ export function ResultVisualizer({
 
   useEffect(() => {
     setSelectedOverride(null)
+    setAutoModeForced(false)
     setChartLimit(25)
     setSortChartByMetric(true)
   }, [currentQueryResultId])
@@ -770,7 +784,16 @@ export function ResultVisualizer({
   const visualizationIntent = useMemo(() => {
     return detectVisualizationIntent(userQuery || "")
   }, [userQuery])
+  const liveAirspaceIntent = useMemo(() => {
+    return detectLiveAirspaceIntent(userQuery || "")
+  }, [userQuery])
   const parsedIntent = visualizationIntent.type
+  const explicitVisualizationRequested = Boolean(
+    visualizationIntent.explicit && parsedIntent && parsedIntent !== "table"
+  )
+  const requestedChartType: VizType | null =
+    explicitVisualizationRequested && parsedIntent && parsedIntent !== "table" ? parsedIntent : null
+  const explicitGeoIntent = explicitVisualizationRequested && requestedChartType === "geo"
 
   const intentIsCompatible = useMemo(() => {
     if (!parsedIntent || parsedIntent === "table") return false
@@ -778,48 +801,80 @@ export function ResultVisualizer({
     return compatibleList.includes(parsedIntent)
   }, [parsedIntent, compatibleList, hasGeoPoints])
 
-  const showIntentWarning = useMemo(() => {
-    return parsedIntent && parsedIntent !== "table" && !intentIsCompatible
-  }, [parsedIntent, intentIsCompatible])
-
   const initialChartCompatible = Boolean(initialChartType && compatibleList.includes(initialChartType))
+  const backendSuggestedChartType = useMemo<VizType | null>(() => {
+    const renderingView = String(rendering?.primary_view || rendering?.visualization_type || rendering?.selected_chart_mode || "").toLowerCase()
+    if (renderingView === "geo" && hasGeoPoints) return "geo" as VizType
+    if (["bar", "line", "scatter", "heatmap", "geo", "stat", "list"].includes(renderingView) && compatibleList.includes(renderingView as VizType)) {
+      return renderingView as VizType
+    }
+    if (!explicitVisualizationRequested && initialChartType && initialChartCompatible) {
+      return initialChartType
+    }
+    return null
+  }, [rendering, hasGeoPoints, compatibleList, explicitVisualizationRequested, initialChartType, initialChartCompatible])
 
-  // The actual render type selected
-  const renderType = useMemo(() => {
-    // 1. If switcher override is selected, use it
-    if (selectedOverride && compatibleList.includes(selectedOverride)) return selectedOverride;
-
-    // 1b. If the result shell requested a compatible chart subtype, honor it.
-    if (initialChartType && initialChartCompatible) return initialChartType
-
-    // 2. If backend or compatible user query intent is geo and coordinates exist, honor it.
+  const autoChartType = useMemo<VizType>(() => {
     const renderingView = String(rendering?.primary_view || rendering?.visualization_type || rendering?.selected_chart_mode || "").toLowerCase()
     const backendGeo = renderingView === "geo" || Number(rendering?.geo_confidence || 0) >= 0.75
-    if ((backendGeo || parsedIntent === "geo" || viz.type === "geo") && hasGeoPoints) {
+    if ((backendGeo || backendSuggestedChartType === "geo" || viz.type === "geo") && hasGeoPoints) {
       return "geo"
     }
-
-    // 3. If compatible user query intent is present, honor it
-    if (parsedIntent && parsedIntent !== "table" && intentIsCompatible) {
-      return parsedIntent;
+    if (backendSuggestedChartType && compatibleList.includes(backendSuggestedChartType)) {
+      return backendSuggestedChartType
     }
 
-    // 4. Fall back to inferred type
-    return viz.type === "fallback" ? "bar" : viz.type;
-  }, [selectedOverride, compatibleList, initialChartType, initialChartCompatible, parsedIntent, intentIsCompatible, viz.type, rendering, hasGeoPoints])
+    const inferredType = viz.type === "fallback" ? "bar" : viz.type
+    if (compatibleList.includes(inferredType)) {
+      return inferredType
+    }
+
+    return compatibleList[0] || inferredType
+  }, [rendering, backendSuggestedChartType, viz.type, hasGeoPoints, compatibleList])
+
+  // The actual render type selected
+  const renderType = useMemo<VizType>(() => {
+    if (selectedOverride && compatibleList.includes(selectedOverride)) return selectedOverride
+    if (autoModeForced) return autoChartType
+    if (liveAirspaceIntent) return "geo"
+    if (explicitGeoIntent && hasGeoPoints) return "geo"
+    if (requestedChartType && intentIsCompatible) return requestedChartType
+    return autoChartType
+  }, [selectedOverride, compatibleList, autoModeForced, autoChartType, liveAirspaceIntent, explicitGeoIntent, hasGeoPoints, requestedChartType, intentIsCompatible])
+
+  const finalChartType = renderType
+  const userSelectedChartType = selectedOverride
+  const selectedChartType = finalChartType
+  const autoSelectedChartType = autoChartType
+  const renderedComponentType = finalChartType
+  const mismatchDetected = renderedComponentType !== finalChartType
+  const fallbackReason = explicitGeoIntent && !hasGeoPoints
+    ? "explicit_geo_coordinates_missing"
+    : explicitVisualizationRequested && requestedChartType && requestedChartType !== finalChartType
+      ? `requested_${requestedChartType}_unsupported_used_${finalChartType}`
+      : null
+  const fallbackChartType = fallbackReason ? finalChartType : null
+  const showIntentWarning = useMemo(() => {
+    return Boolean(
+      explicitVisualizationRequested &&
+      requestedChartType &&
+      requestedChartType !== finalChartType
+    )
+  }, [explicitVisualizationRequested, requestedChartType, finalChartType])
 
   useEffect(() => {
     const selectedBefore = geoMode
     const isNewResult = lastAutoGeoResultRef.current !== currentQueryResultId
+    const preferredGeoMode = liveAirspaceIntent ? "live" : "query"
     const shouldApply = renderType === "geo" &&
-      hasGeoPoints &&
+      (hasGeoPoints || liveAirspaceIntent) &&
       (isNewResult || lastAutoGeoResultRef.current === null) &&
       !userManuallySelectedGeoLayerRef.current
 
     let reason = "skipped"
     if (renderType !== "geo") {
       reason = "not_geo_visualization"
-    } else if (!hasGeoPoints) {
+    } else if (!hasGeoPoints && !liveAirspaceIntent) {
       reason = "no_geo_points"
     } else if (userManuallySelectedGeoLayerRef.current && !isNewResult) {
       reason = "user_selected_layer_for_current_result"
@@ -832,24 +887,25 @@ export function ResultVisualizer({
       setUserManuallySelectedGeoLayer(false)
     }
 
-    if (renderType === "geo" && hasGeoPoints && isNewResult) {
-      reason = "new_geo_result_default_query_result"
+    if (renderType === "geo" && (hasGeoPoints || liveAirspaceIntent) && isNewResult) {
+      reason = liveAirspaceIntent ? "new_geo_result_default_live_airspace" : "new_geo_result_default_query_result"
       lastAutoGeoResultRef.current = currentQueryResultId
-      setGeoMode("query")
+      setGeoMode(preferredGeoMode)
     } else if (shouldApply) {
-      reason = "initial_geo_result_default_query_result"
+      reason = liveAirspaceIntent ? "initial_geo_result_default_live_airspace" : "initial_geo_result_default_query_result"
       lastAutoGeoResultRef.current = currentQueryResultId
-      setGeoMode("query")
+      setGeoMode(preferredGeoMode)
     }
 
     console.log("autoGeoEffect fired", {
       queryResultId: currentQueryResultId,
       selectedGeoLayerBefore: selectedBefore === "query" ? "query_result" : "live_airspace",
-      selectedGeoLayerAfter: shouldApply || (renderType === "geo" && hasGeoPoints && isNewResult) ? "query_result" : (geoMode === "query" ? "query_result" : "live_airspace"),
+      selectedGeoLayerAfter: shouldApply || (renderType === "geo" && (hasGeoPoints || liveAirspaceIntent) && isNewResult) ? (preferredGeoMode === "query" ? "query_result" : "live_airspace") : (geoMode === "query" ? "query_result" : "live_airspace"),
+      liveAirspaceIntent,
       userManuallySelectedGeoLayer: userManuallySelectedGeoLayerRef.current,
       reason,
     })
-  }, [renderType, hasGeoPoints, currentQueryResultId, geoMode])
+  }, [renderType, hasGeoPoints, liveAirspaceIntent, currentQueryResultId, geoMode])
 
   const handleGeoModeChange = (nextMode: "query" | "live") => {
     userManuallySelectedGeoLayerRef.current = true
@@ -864,24 +920,39 @@ export function ResultVisualizer({
 
   useEffect(() => {
     console.log("Visualization diagnostics", {
-      visualization_type: renderType,
+      rawUserQuery: userQuery || "",
+      visualization_type: finalChartType,
       selected_default_tab: "chart",
-      selected_chart_mode: renderType,
+      selected_chart_mode: finalChartType,
+      liveAirspaceIntent,
       explicit_visualization_terms_detected: visualizationIntent.explicitTerms,
+      explicit_visualization_requested: explicitVisualizationRequested,
       normalized_visualization_intent: visualizationIntent.normalizedIntent,
-      requested_chart_type: parsedIntent,
+      requested_chart_type: requestedChartType,
+      backendSuggestedChartType,
+      autoSelectedChartType,
+      autoChartType,
+      selectedChartType,
+      userSelectedChartType,
+      has_coordinate_fields: hasGeoPoints,
+      finalChartType,
+      renderedComponentType,
+      mismatchDetected,
       supported_chart_types: compatibleList,
-      final_default_chart_type: initialChartCompatible ? initialChartType : renderType,
+      supportedChartTypes: compatibleList,
+      fallbackChartType,
+      fallbackReason,
+      final_default_chart_type: finalChartType,
       why_bar_available_true_false: compatibleList.includes("bar")
         ? "true: result_shape_supports_bar"
         : "false: missing_categorical_text_dimension_or_numeric_measure",
       previous_chart_state_reused: false,
       geo_points_detected: hasGeoPoints ? rows.length : 0,
-      query_result_layer_active: renderType === "geo" && geoMode === "query",
+      query_result_layer_active: finalChartType === "geo" && geoMode === "query",
       userManuallySelectedGeoLayer,
       geo_detection: geoDetection,
     })
-  }, [renderType, visualizationIntent, parsedIntent, compatibleList, initialChartCompatible, initialChartType, hasGeoPoints, rows.length, geoMode, geoDetection, userManuallySelectedGeoLayer])
+  }, [userQuery, finalChartType, visualizationIntent, liveAirspaceIntent, explicitVisualizationRequested, requestedChartType, backendSuggestedChartType, autoSelectedChartType, autoChartType, selectedChartType, userSelectedChartType, fallbackChartType, fallbackReason, renderedComponentType, mismatchDetected, compatibleList, hasGeoPoints, rows.length, geoMode, geoDetection, userManuallySelectedGeoLayer])
 
   // Compute exact coordinates/keys for the rendering type selected
   const activeVizKeys = useMemo(() => {
@@ -1202,6 +1273,7 @@ export function ResultVisualizer({
   const showDensityNotice = densityDiagnostics.isOvercrowded && ["bar", "line", "scatter", "heatmap"].includes(renderType)
   const showLimitControls = (renderType === "bar" && densityDiagnostics.overflowStrategy === "top-n") ||
     (renderType === "heatmap" && densityDiagnostics.overflowStrategy === "compact-grid")
+  const isAutoActive = selectedOverride === null && finalChartType === autoChartType
 
   return (
     <div ref={chartShellRef} className="space-y-4">
@@ -1210,12 +1282,12 @@ export function ResultVisualizer({
         <div className="rounded-lg border border-yellow-500/20 bg-yellow-500/5 p-2 text-[10px] text-yellow-500/90 leading-normal flex items-start gap-1.5">
           <AlertCircle className="h-3.5 w-3.5 flex-shrink-0 mt-0.5 animate-pulse" />
           <span>
-            Requested <strong>{parsedIntent} chart</strong> was not compatible with this result shape, so Auto selected <strong>{viz.type} chart</strong> instead.
+            Requested <strong>{requestedChartType} chart</strong> was not compatible with this result shape, so Auto selected <strong>{finalChartType} chart</strong> instead.
           </span>
         </div>
       )}
 
-      {initialChartType && !initialChartCompatible && (
+      {initialChartType && !initialChartCompatible && !(liveAirspaceIntent && initialChartType === "geo") && (
         <div className="rounded-lg border border-yellow-500/20 bg-yellow-500/5 p-2 text-[10px] leading-normal text-yellow-500/90">
           Chart view unavailable because required fields were not returned.
         </div>
@@ -1225,22 +1297,28 @@ export function ResultVisualizer({
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/20 pb-3">
         <div className="flex flex-wrap items-center gap-1 bg-secondary/15 rounded-lg p-1 border border-border/20 select-none">
           <button
-            onClick={() => setSelectedOverride(null)}
-            className={`rounded px-2.5 py-1 text-[9px] font-bold uppercase tracking-wider transition-all duration-200 cursor-pointer ${selectedOverride === null
+            onClick={() => {
+              setSelectedOverride(null)
+              setAutoModeForced(true)
+            }}
+            className={`rounded px-2.5 py-1 text-[9px] font-bold uppercase tracking-wider transition-all duration-200 cursor-pointer ${isAutoActive
                 ? "bg-primary text-primary-foreground shadow"
                 : "text-muted-foreground hover:bg-secondary/35 hover:text-foreground"
               }`}
           >
-            Auto ({viz.type === "fallback" ? "bar" : viz.type})
+            Auto ({autoChartType})
           </button>
           {allSwitchers.map((item) => {
             const isCompatible = compatibleList.includes(item.type)
-            const isActive = selectedOverride === item.type || (selectedOverride === null && renderType === item.type)
+            const isActive = selectedOverride === item.type || (!isAutoActive && selectedOverride === null && finalChartType === item.type)
             return (
               <button
                 key={item.type}
                 disabled={!isCompatible}
-                onClick={() => setSelectedOverride(item.type)}
+                onClick={() => {
+                  setSelectedOverride(item.type)
+                  setAutoModeForced(false)
+                }}
                 className={`rounded px-2.5 py-1 text-[9px] font-bold uppercase tracking-wider transition-all duration-200 ${isActive
                     ? "bg-primary text-primary-foreground shadow cursor-pointer"
                     : isCompatible

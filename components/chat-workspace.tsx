@@ -21,7 +21,7 @@ import {
 
 import type { ChatMessage } from "@/app/page"
 import type { MockResponse, ChartBar } from "@/lib/mock-data"
-import { ResultVisualizer, detectVisualizationIntent, getCompatibleVisualizations, inferVisualization } from "./result-visualizer"
+import { ResultVisualizer, detectLiveAirspaceIntent, detectVisualizationIntent, getCompatibleVisualizations, inferVisualization } from "./result-visualizer"
 import { detectGeoCoordinateKeys } from "./geo-map"
 
 interface ChatWorkspaceProps {
@@ -650,9 +650,12 @@ function MessageResult({
     const headers = response.tableHeaders || [];
     const metadataStyleResult = isMetadataResult(response, rows, headers);
     const explicitIntent = detectVisualizationIntent(userQuery || "");
-    const userRequestedChart = explicitIntent.type && explicitIntent.type !== "table"
+    const liveAirspaceIntent = detectLiveAirspaceIntent(userQuery || "");
+    const userRequestedChart = explicitIntent.explicit && explicitIntent.type && explicitIntent.type !== "table"
       ? explicitIntent.type as ChartSubtype
       : null;
+    const explicitVisualizationRequested = Boolean(explicitIntent.explicit && userRequestedChart);
+    const explicitGeoIntent = explicitVisualizationRequested && userRequestedChart === "geo";
     const backendChartSuggestion = findBackendChartSuggestion(
       rendering,
       (response as any).chart_suggestion,
@@ -676,9 +679,20 @@ function MessageResult({
     let finalChartSubtype: ChartSubtype | null = null;
     let fallbackReason: string | null = null;
 
-    if (explicitIntent.type === "table") {
+    if (liveAirspaceIntent) {
+      finalActiveTab = "chart";
+      finalChartSubtype = "geo";
+    } else if (explicitIntent.type === "table") {
       finalActiveTab = "table";
       fallbackReason = "explicit_table_request";
+    } else if (explicitGeoIntent) {
+      if (geoCompatible) {
+        finalActiveTab = "chart";
+        finalChartSubtype = "geo";
+      } else {
+        finalActiveTab = "table";
+        fallbackReason = "explicit_geo_coordinates_missing";
+      }
     } else if (userRequestedChart) {
       if (compatible(userRequestedChart)) {
         finalActiveTab = "chart";
@@ -726,25 +740,45 @@ function MessageResult({
       fallbackReason = "default_table";
     }
 
+    const autoChartType = bestSupportedChart;
+    const selectedChartType = finalActiveTab === "chart" ? finalChartSubtype : null;
+    const renderedComponentType = finalActiveTab === "chart" ? finalChartSubtype : finalActiveTab;
+    const mismatchDetected = finalActiveTab === "chart" && !finalChartSubtype;
+
     console.log("Visualization routing diagnostics", {
+      rawUserQuery: userQuery || "",
+      liveAirspaceIntent,
       explicit_visualization_terms_detected: explicitIntent.explicitTerms,
       normalized_visualization_intent: explicitIntent.normalizedIntent,
+      explicit_visualization_requested: explicitVisualizationRequested,
       explicit_visualization_intent: explicitIntent.explicit ? explicitIntent.type : null,
       requested_chart_type: userRequestedChart,
+      has_coordinate_fields: geoCompatible,
       supported_chart_types: compatibleCharts,
       backend_chart_suggestion: backendChartSuggestion,
+      backendSuggestedChartType: backendChartSuggestion,
+      autoSelectedChartType: autoChartType,
+      userSelectedChartType: null,
+      finalChartType: finalChartSubtype,
+      renderedComponentType,
+      mismatchDetected,
+      autoChartType,
+      supportedChartTypes: compatibleCharts,
+      selectedChartType,
+      fallbackChartType: fallbackReason ? finalChartSubtype : null,
+      fallbackReason,
       result_shape_chart_type: resultShapeChartType,
       metadata_style_result_detected: metadataStyleResult,
       metadata_default_table_applied: metadataStyleResult && finalActiveTab === "table" && !explicitIntent.explicit,
       final_active_tab: finalActiveTab,
+      final_chart_type: finalChartSubtype,
       final_default_chart_type: finalChartSubtype,
       final_chart_subtype: finalChartSubtype,
       why_bar_available_true_false: describeBarAvailability(headers, rows, compatibleCharts),
       previous_chart_state_reused: false,
-      fallback_reason: fallbackReason,
     });
 
-    return { activeTab: finalActiveTab, chartSubtype: finalChartSubtype, fallbackReason };
+    return { activeTab: finalActiveTab, chartSubtype: finalChartSubtype, fallbackReason, requestedChartType: userRequestedChart };
   }, [
     userQuery,
     rendering,
@@ -761,11 +795,12 @@ function MessageResult({
   useEffect(() => {
     if (visualizationRouting.fallbackReason === "explicit_chart_fields_unavailable") {
       console.log("Chart view unavailable because required fields were not returned.", {
-        requested_chart_type: initialChartType,
+        requested_chart_type: visualizationRouting.requestedChartType,
+        fallback_chart_type: initialChartType,
         fallback_reason: visualizationRouting.fallbackReason,
       });
     }
-  }, [visualizationRouting.fallbackReason, initialChartType]);
+  }, [visualizationRouting.fallbackReason, visualizationRouting.requestedChartType, initialChartType]);
 
   const [activeTab, setActiveTab] = useState<ActiveTab>(parsedTabIntent)
   const [isPinned, setIsPinned] = useState(false)
@@ -1249,6 +1284,11 @@ function MessageResult({
               {visualizationRouting.fallbackReason === "explicit_chart_fields_unavailable" && (
                 <div className="mb-3 rounded-lg border border-yellow-500/20 bg-yellow-500/5 p-2 text-[10px] leading-normal text-yellow-500/90">
                   Chart view unavailable because required fields were not returned.
+                </div>
+              )}
+              {visualizationRouting.fallbackReason === "explicit_geo_coordinates_missing" && (
+                <div className="mb-3 rounded-lg border border-yellow-500/20 bg-yellow-500/5 p-2 text-[10px] leading-normal text-yellow-500/90">
+                  Map view unavailable because this result does not include valid coordinate fields.
                 </div>
               )}
 
