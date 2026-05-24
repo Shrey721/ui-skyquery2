@@ -15,6 +15,8 @@ import {
   Tooltip,
   Legend,
   Cell,
+  LabelList,
+  Brush,
 } from "recharts"
 import { motion } from "framer-motion"
 import { BarChart3, LineChart as LineIcon, AlertCircle, Compass, HelpCircle } from "lucide-react"
@@ -39,6 +41,7 @@ interface ResultVisualizerProps {
   mockChartBars?: ChartBar[]
   rendering?: any
   queryResultId?: string
+  initialChartType?: VizType | null
 }
 
 interface InferredViz {
@@ -49,6 +52,14 @@ interface InferredViz {
 }
 
 type VizType = "stat" | "line" | "bar" | "scatter" | "heatmap" | "geo" | "list";
+
+export interface VisualizationIntentDetails {
+  type: VizType | "table" | null
+  explicit: boolean
+  confidence: number
+  explicitTerms: string[]
+  normalizedIntent: string | null
+}
 
 // Map mock color keys to theme colors
 function getThemeColor(colorKey: string): string {
@@ -105,17 +116,75 @@ const isGeoColumn = (header: string): boolean => {
     hLower.includes("coordinate")
 }
 
+function editDistance(a: string, b: string): number {
+  if (a === b) return 0
+  if (Math.abs(a.length - b.length) > 2) return 3
+  const dp = Array.from({ length: a.length + 1 }, (_, i) => Array(b.length + 1).fill(0))
+  for (let i = 0; i <= a.length; i++) dp[i][0] = i
+  for (let j = 0; j <= b.length; j++) dp[0][j] = j
+  for (let i = 1; i <= a.length; i++) {
+    for (let j = 1; j <= b.length; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1
+      dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + cost)
+    }
+  }
+  return dp[a.length][b.length]
+}
+
+function hasVizTerm(tokens: string[], terms: string[]): boolean {
+  return tokens.some(token => terms.some(term => token === term || (token.length >= 4 && term.length >= 4 && editDistance(token, term) <= 2)))
+}
+
+export function detectVisualizationIntent(userQuery: string): VisualizationIntentDetails {
+  const q = userQuery.toLowerCase()
+  const tokens = q.match(/[a-z0-9]+/g) || []
+  const explicitTerms: string[] = []
+  const addTerm = (term: string) => { if (!explicitTerms.includes(term)) explicitTerms.push(term) }
+
+  if (/\b(as\s+table|in\s+a\s+table|table\s+view|raw\s+table|show\s+.*\b(records|rows)\b|all\s+(flight\s+)?records|list\s+.*records|preview\s+.*)\b/.test(q)) {
+    return { type: "table", explicit: true, confidence: 0.95, explicitTerms: ["table"], normalizedIntent: "table" }
+  }
+
+  const genericTerms = ["chart", "graph", "plot", "diagram", "visual", "visualization", "dashboard"]
+  const hasGenericViz = hasVizTerm(tokens, genericTerms) || /\bdashboard\s+view\b/.test(q)
+  if (hasGenericViz) addTerm("visualization")
+
+  const scores: Record<VizType, number> = { bar: 0, line: 0, scatter: 0, heatmap: 0, geo: 0, stat: 0, list: 0 }
+  const score = (type: VizType, amount: number, term: string) => {
+    scores[type] += amount
+    addTerm(term)
+  }
+
+  if (hasVizTerm(tokens, ["bar", "column", "histogram", "barchart", "barchrt"]) || /\bbar\s*(chart|graph|plot)?\b/.test(q)) score("bar", 0.85, "bar")
+  if (/\b(compare|comparison|comparing|ranking|ranked|top|bottom|breakdown|by\s+\w+)\b/.test(q)) score("bar", 0.55, "comparison")
+  if (hasVizTerm(tokens, ["line", "trend", "trends", "timeline"]) || /\b(over\s+time|time\s+series)\b/.test(q)) score("line", 0.8, "trend")
+  if (hasVizTerm(tokens, ["scatter", "scater", "correlation", "relationship"]) || /\b(vs|versus|relationship)\b/.test(q)) score("scatter", 0.85, "scatter")
+  if (hasVizTerm(tokens, ["heatmap", "intensity", "matrix"])) score("heatmap", 0.85, "heatmap")
+  if (hasVizTerm(tokens, ["map", "geo", "geographic", "location", "coordinate"])) score("geo", 0.85, "geo")
+  if (hasVizTerm(tokens, ["card", "kpi", "stat", "summary"]) || /\bsummary\s+metric\b/.test(q)) score("stat", 0.85, "stat")
+  if (hasVizTerm(tokens, ["diagram", "diagarm"])) {
+    addTerm("diagram")
+    if (scores.line === 0 && scores.bar === 0 && scores.geo === 0 && scores.scatter === 0 && scores.heatmap === 0) scores.bar += 0.35
+  }
+
+  const ranked = (Object.entries(scores) as Array<[VizType, number]>).sort((a, b) => b[1] - a[1])
+  const [bestType, bestScore] = ranked[0]
+  const confidence = Math.min(0.99, bestScore + (hasGenericViz ? 0.15 : 0))
+  const explicit = hasGenericViz || bestScore >= 0.75
+  const type = confidence >= 0.55 ? bestType : null
+
+  return {
+    type,
+    explicit,
+    confidence,
+    explicitTerms,
+    normalizedIntent: type,
+  }
+}
+
 // Parse user query to extract specific visualization intent
 export function parseUserIntent(userQuery: string): VizType | "table" | null {
-  const q = userQuery.toLowerCase()
-  if (q.includes("line") || q.includes("trend") || q.includes("time series")) return "line";
-  if (q.includes("bar") || q.includes("column") || q.includes("histogram")) return "bar";
-  if (q.includes("scatter") || q.includes("correlation") || q.includes("versus") || q.includes("vs ")) return "scatter";
-  if (q.includes("heatmap") || q.includes("grid map") || q.includes("matrix") || q.includes("heat")) return "heatmap";
-  if (q.includes("map") || q.includes("geo") || q.includes("location") || q.includes("coordinate") || q.includes("lat") || q.includes("lon")) return "geo";
-  if (q.includes("stat") || q.includes("kpi") || q.includes("card") || q.includes("summary")) return "stat";
-  if (q.includes("table") || q.includes("raw") || q.includes("rows") || q.includes("records")) return "table";
-  return null;
+  return detectVisualizationIntent(userQuery).type
 }
 
 // Smart type inference engine inspecting values, naming conventions, and shapes
@@ -398,24 +467,188 @@ export function getCompatibleVisualizations(headers: string[], rows: any[]): Viz
   return list
 }
 
+function labelize(value: string | undefined): string {
+  if (!value) return ""
+  return value
+    .replace(/^__/, "")
+    .replace(/[_-]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/\b\w/g, (char) => char.toUpperCase())
+}
+
+function formatCompactValue(value: any): string {
+  if (typeof value !== "number" || !Number.isFinite(value)) return String(value ?? "")
+  return new Intl.NumberFormat("en-US", {
+    notation: Math.abs(value) >= 10000 ? "compact" : "standard",
+    maximumFractionDigits: Math.abs(value) >= 1000 ? 1 : 2,
+  }).format(value)
+}
+
+function uniqueCount(data: any[], key?: string): number {
+  if (!key) return 0
+  return new Set(data.map(row => row[key]).filter(value => value !== null && value !== undefined && value !== "")).size
+}
+
+type OverflowStrategy = "normal" | "scroll" | "top-n" | "sparse-ticks" | "clustered" | "compact-grid"
+
+interface DensityDiagnostics {
+  chartType: VizType
+  rowCount: number
+  categoryCount: number
+  labelDensity: number
+  overflowStrategy: OverflowStrategy
+  renderedPointCount: number
+  longLabelCount: number
+  availableChartWidth: number
+  isOvercrowded: boolean
+}
+
+interface LineAxisDiagnostics {
+  chartType: "line"
+  pointCount: number
+  xLabelDensity: number
+  tickInterval: number
+  overflowStrategy: "normal" | "sparse-ticks"
+  scrollEnabled: boolean
+  innerChartWidth: number
+  ticks: any[]
+  tickAngle: number
+  tickAnchor: "middle" | "end"
+  tickMaxLength: number
+}
+
+function estimateLabelDensity(labels: any[], availableWidth: number): { density: number; longLabelCount: number; maxLabelLength: number } {
+  const safeWidth = Math.max(availableWidth || 640, 320)
+  const stringLabels = labels.map(value => String(value ?? ""))
+  const totalLabelPixels = stringLabels.reduce((sum, label) => sum + Math.min(Math.max(label.length * 6, 28), 150), 0)
+  const longLabelCount = stringLabels.filter(label => label.length > 16).length
+  return {
+    density: totalLabelPixels / safeWidth,
+    longLabelCount,
+    maxLabelLength: stringLabels.reduce((max, label) => Math.max(max, label.length), 0),
+  }
+}
+
+function isLikelyDateAxisValue(value: any): boolean {
+  if (value instanceof Date) return true
+  if (typeof value !== "string") return false
+  if (!isNaN(Number(value))) return false
+  return /(?:\d{4}-\d{1,2}-\d{1,2}|\d{1,2}\/\d{1,2}\/\d{2,4}|\d{1,2}:\d{2}|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|mon|tue|wed|thu|fri|sat|sun)/i.test(value) ||
+    (!isNaN(Date.parse(value)) && value.length > 4)
+}
+
+function buildLineAxisDiagnostics(data: any[], xAxisKey: string | undefined, availableWidth: number): LineAxisDiagnostics {
+  const labels = xAxisKey ? data.map(row => row[xAxisKey]) : []
+  const pointCount = labels.length
+  const safeWidth = Math.max(availableWidth || 640, 320)
+  const stringLabels = labels.map(value => String(value ?? ""))
+  const maxLabelLength = stringLabels.reduce((max, label) => Math.max(max, label.length), 0)
+  const hasDateLabels = labels.some(isLikelyDateAxisValue)
+  const estimatedLabelWidth = Math.min(Math.max(maxLabelLength * 6, hasDateLabels ? 72 : 48), hasDateLabels ? 120 : 150)
+  const maxReadableTicks = Math.max(2, Math.floor(safeWidth / estimatedLabelWidth))
+  const xLabelDensity = pointCount > 0 ? (pointCount * estimatedLabelWidth) / safeWidth : 0
+  const needsSparseTicks = pointCount > maxReadableTicks || xLabelDensity > 1
+  const tickInterval = needsSparseTicks ? Math.max(1, Math.ceil(pointCount / maxReadableTicks)) : 1
+  const scrollEnabled = needsSparseTicks && pointCount > 16
+  const pointSpacing = pointCount > 240 ? 24 : pointCount > 120 ? 30 : 38
+  const innerChartWidth = scrollEnabled
+    ? Math.max(safeWidth, pointCount * pointSpacing)
+    : safeWidth
+
+  const candidateTicks = needsSparseTicks
+    ? labels.filter((_, index) => index % tickInterval === 0)
+    : labels
+  const lastLabel = labels[labels.length - 1]
+  const tickValues = lastLabel !== undefined
+    ? [...candidateTicks, lastLabel]
+    : candidateTicks
+  const seenTicks = new Set<string>()
+  const ticks = tickValues.filter(value => {
+    const key = String(value ?? "")
+    if (seenTicks.has(key)) return false
+    seenTicks.add(key)
+    return true
+  })
+
+  return {
+    chartType: "line",
+    pointCount,
+    xLabelDensity: Number(xLabelDensity.toFixed(2)),
+    tickInterval,
+    overflowStrategy: needsSparseTicks ? "sparse-ticks" : "normal",
+    scrollEnabled,
+    innerChartWidth,
+    ticks,
+    tickAngle: needsSparseTicks && maxLabelLength > 10 ? -25 : 0,
+    tickAnchor: needsSparseTicks && maxLabelLength > 10 ? "end" : "middle",
+    tickMaxLength: needsSparseTicks ? 14 : 18,
+  }
+}
+
+function pickDensityStrategy(chartType: VizType, rowCount: number, categoryCount: number, labelDensity: number, longLabelCount: number): OverflowStrategy {
+  if (chartType === "geo") return rowCount > 80 ? "clustered" : "normal"
+  if (chartType === "stat" || chartType === "list") return rowCount > 30 ? "scroll" : "normal"
+  if (chartType === "scatter") return rowCount > 180 ? "scroll" : "normal"
+  if (chartType === "heatmap") return rowCount > 400 || categoryCount > 18 || labelDensity > 1.8 ? "compact-grid" : "normal"
+  if (chartType === "line") return rowCount > 60 || categoryCount > 24 || labelDensity > 1.35 ? "sparse-ticks" : "normal"
+  if (chartType === "bar") {
+    if (categoryCount > 40 || labelDensity > 2.4 || (categoryCount > 20 && longLabelCount > 4)) return "top-n"
+    if (categoryCount > 10 || labelDensity > 1.1 || longLabelCount > 2) return "scroll"
+  }
+  return "normal"
+}
+
+function sortRowsByMetric(rows: any[], metricKey?: string): any[] {
+  if (!metricKey) return rows
+  return [...rows].sort((a, b) => {
+    const valA = Number(a[metricKey])
+    const valB = Number(b[metricKey])
+    if (Number.isFinite(valA) && Number.isFinite(valB)) return valB - valA
+    return String(a[metricKey] ?? "").localeCompare(String(b[metricKey] ?? ""))
+  })
+}
+
+function buildGroundedInsight(data: any[], categoryKey?: string, metricKey?: string): string | null {
+  if (!categoryKey || !metricKey || data.length === 0) return null
+  const points = data
+    .map(row => ({ label: String(row[categoryKey] ?? "Unknown"), value: Number(row[metricKey]) }))
+    .filter(point => Number.isFinite(point.value))
+  if (points.length < 2) return null
+
+  const sorted = [...points].sort((a, b) => b.value - a.value)
+  const high = sorted[0]
+  const low = sorted[sorted.length - 1]
+  const delta = high.value - low.value
+  if (!Number.isFinite(delta) || delta === 0) return `${labelize(metricKey)} is evenly distributed across ${points.length} categories.`
+
+  const ratio = low.value !== 0 ? Math.abs(high.value / low.value) : null
+  if (points.length <= 4) {
+    return ratio && Number.isFinite(ratio)
+      ? `${high.label} leads ${low.label} by ${formatCompactValue(delta)} (${formatCompactValue(ratio)}x).`
+      : `${high.label} leads ${low.label} by ${formatCompactValue(delta)}.`
+  }
+  return `${high.label} is highest at ${formatCompactValue(high.value)}; ${low.label} is lowest at ${formatCompactValue(low.value)}.`
+}
+
 // Gorgeous dark custom tooltip
 const CustomTooltip = ({ active, payload, label }: any) => {
   if (active && payload && payload.length) {
     return (
-      <div className="rounded-xl border border-border/50 bg-card/95 p-3.5 shadow-xl backdrop-blur-md">
-        <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider mb-1.5">{label}</p>
+      <div className="rounded-lg border border-border/60 bg-card/95 p-3 shadow-xl backdrop-blur-md">
+        <p className="mb-2 max-w-[220px] truncate text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">{label}</p>
         <div className="space-y-1">
           {payload.map((entry: any, index: number) => (
-            <div key={index} className="flex items-center gap-4 justify-between text-xs">
+            <div key={index} className="flex items-center justify-between gap-5 text-xs">
               <span className="flex items-center gap-1.5 text-foreground/80">
                 <span
                   className="h-2 w-2 rounded-full"
                   style={{ backgroundColor: entry.color || entry.fill }}
                 />
-                {entry.name}
+                {labelize(entry.name)}
               </span>
               <span className="font-bold text-foreground">
-                {typeof entry.value === 'number' ? entry.value.toLocaleString() : entry.value}
+                {formatCompactValue(entry.value)}
               </span>
             </div>
           ))}
@@ -435,11 +668,16 @@ export function ResultVisualizer({
   mockChartBars = [],
   rendering,
   queryResultId,
+  initialChartType,
 }: ResultVisualizerProps) {
   const [mounted, setMounted] = useState(false)
   const [selectedOverride, setSelectedOverride] = useState<VizType | null>(null)
   const [geoMode, setGeoMode] = useState<"query" | "live">("query")
   const [userManuallySelectedGeoLayer, setUserManuallySelectedGeoLayer] = useState(false)
+  const [chartLimit, setChartLimit] = useState<10 | 25 | "all">(25)
+  const [sortChartByMetric, setSortChartByMetric] = useState(true)
+  const [availableChartWidth, setAvailableChartWidth] = useState(720)
+  const chartShellRef = useRef<HTMLDivElement>(null)
   const userManuallySelectedGeoLayerRef = useRef(false)
   const lastAutoGeoResultRef = useRef<string | null>(null)
 
@@ -447,9 +685,25 @@ export function ResultVisualizer({
     setMounted(true)
   }, [])
 
+  useEffect(() => {
+    const element = chartShellRef.current
+    if (!element) return
+    const updateWidth = () => setAvailableChartWidth(Math.max(Math.round(element.getBoundingClientRect().width), 320))
+    updateWidth()
+    const observer = new ResizeObserver(updateWidth)
+    observer.observe(element)
+    window.addEventListener("resize", updateWidth)
+    return () => {
+      observer.disconnect()
+      window.removeEventListener("resize", updateWidth)
+    }
+  }, [mounted])
+
   // Reset override selection when result dataset updates
   useEffect(() => {
     setSelectedOverride(null)
+    setChartLimit(25)
+    setSortChartByMetric(true)
   }, [rows])
 
   // Process and clean raw data
@@ -493,23 +747,6 @@ export function ResultVisualizer({
 
     const inferred = inferVisualization(headers, cleanedRows)
 
-    // Apply high-cardinality optimization (Top 10 slicing for bar charts)
-    if (inferred.type === "bar" && inferred.xAxisKey && inferred.yAxisKeys && inferred.yAxisKeys[0]) {
-      const yKey = inferred.yAxisKeys[0]
-      if (cleanedRows.length > 12) {
-        const sorted = [...cleanedRows].sort((a, b) => {
-          const valA = Number(a[yKey]) || 0
-          const valB = Number(b[yKey]) || 0
-          return valB - valA
-        })
-        return {
-          data: sorted.slice(0, 10),
-          subtitle: `Showing top 10 items sorted by ${yKey}`,
-          viz: inferred
-        }
-      }
-    }
-
     return { data: cleanedRows, subtitle: undefined, viz: inferred }
   }, [headers, rows, isMockFallback, mockChartBars])
 
@@ -524,11 +761,16 @@ export function ResultVisualizer({
     return queryResultId || `${headers.join("|")}:${rows.length}:${JSON.stringify(rows[0] || {})}`
   }, [queryResultId, headers, rows])
 
-  // Parse user query intent and cross-examine compatibility
-  const parsedIntent = useMemo(() => {
-    if (!userQuery) return null
-    return parseUserIntent(userQuery)
+  useEffect(() => {
+    setSelectedOverride(null)
+    setChartLimit(25)
+    setSortChartByMetric(true)
+  }, [currentQueryResultId])
+
+  const visualizationIntent = useMemo(() => {
+    return detectVisualizationIntent(userQuery || "")
   }, [userQuery])
+  const parsedIntent = visualizationIntent.type
 
   const intentIsCompatible = useMemo(() => {
     if (!parsedIntent || parsedIntent === "table") return false
@@ -540,10 +782,15 @@ export function ResultVisualizer({
     return parsedIntent && parsedIntent !== "table" && !intentIsCompatible
   }, [parsedIntent, intentIsCompatible])
 
+  const initialChartCompatible = Boolean(initialChartType && compatibleList.includes(initialChartType))
+
   // The actual render type selected
   const renderType = useMemo(() => {
     // 1. If switcher override is selected, use it
-    if (selectedOverride) return selectedOverride;
+    if (selectedOverride && compatibleList.includes(selectedOverride)) return selectedOverride;
+
+    // 1b. If the result shell requested a compatible chart subtype, honor it.
+    if (initialChartType && initialChartCompatible) return initialChartType
 
     // 2. If backend or compatible user query intent is geo and coordinates exist, honor it.
     const renderingView = String(rendering?.primary_view || rendering?.visualization_type || rendering?.selected_chart_mode || "").toLowerCase()
@@ -559,7 +806,7 @@ export function ResultVisualizer({
 
     // 4. Fall back to inferred type
     return viz.type === "fallback" ? "bar" : viz.type;
-  }, [selectedOverride, parsedIntent, intentIsCompatible, viz.type, rendering, hasGeoPoints])
+  }, [selectedOverride, compatibleList, initialChartType, initialChartCompatible, parsedIntent, intentIsCompatible, viz.type, rendering, hasGeoPoints])
 
   useEffect(() => {
     const selectedBefore = geoMode
@@ -620,12 +867,21 @@ export function ResultVisualizer({
       visualization_type: renderType,
       selected_default_tab: "chart",
       selected_chart_mode: renderType,
+      explicit_visualization_terms_detected: visualizationIntent.explicitTerms,
+      normalized_visualization_intent: visualizationIntent.normalizedIntent,
+      requested_chart_type: parsedIntent,
+      supported_chart_types: compatibleList,
+      final_default_chart_type: initialChartCompatible ? initialChartType : renderType,
+      why_bar_available_true_false: compatibleList.includes("bar")
+        ? "true: result_shape_supports_bar"
+        : "false: missing_categorical_text_dimension_or_numeric_measure",
+      previous_chart_state_reused: false,
       geo_points_detected: hasGeoPoints ? rows.length : 0,
       query_result_layer_active: renderType === "geo" && geoMode === "query",
       userManuallySelectedGeoLayer,
       geo_detection: geoDetection,
     })
-  }, [renderType, hasGeoPoints, rows.length, geoMode, geoDetection, userManuallySelectedGeoLayer])
+  }, [renderType, visualizationIntent, parsedIntent, compatibleList, initialChartCompatible, initialChartType, hasGeoPoints, rows.length, geoMode, geoDetection, userManuallySelectedGeoLayer])
 
   // Compute exact coordinates/keys for the rendering type selected
   const activeVizKeys = useMemo(() => {
@@ -771,6 +1027,147 @@ export function ResultVisualizer({
     return chartTitle || "Result Visualization"
   }, [userQuery, renderType, activeVizKeys, chartTitle])
 
+  const densityDiagnostics = useMemo<DensityDiagnostics>(() => {
+    const categoryKey = activeVizKeys.xAxisKey
+    const categoryLabels = categoryKey
+      ? Array.from(new Set(data.map(row => row[categoryKey]).filter(value => value !== null && value !== undefined && value !== "")))
+      : []
+    const categoryCount = categoryKey ? categoryLabels.length : data.length
+    const { density, longLabelCount } = estimateLabelDensity(categoryLabels, availableChartWidth)
+    const overflowStrategy = pickDensityStrategy(renderType, data.length, categoryCount, density, longLabelCount)
+    const shouldLimit = overflowStrategy === "top-n" && renderType === "bar" && chartLimit !== "all"
+    const renderedPointCount = shouldLimit ? Math.min(Number(chartLimit), data.length) : data.length
+
+    return {
+      chartType: renderType,
+      rowCount: data.length,
+      categoryCount,
+      labelDensity: Number(density.toFixed(2)),
+      overflowStrategy,
+      renderedPointCount,
+      longLabelCount,
+      availableChartWidth,
+      isOvercrowded: overflowStrategy !== "normal",
+    }
+  }, [activeVizKeys.xAxisKey, availableChartWidth, chartLimit, data, renderType])
+
+  const plottedData = useMemo(() => {
+    const metricKey = activeVizKeys.yAxisKeys?.[0]
+    const ordered = sortChartByMetric && (renderType === "bar" || renderType === "stat")
+      ? sortRowsByMetric(data, metricKey)
+      : data
+    if (densityDiagnostics.overflowStrategy === "top-n" && renderType === "bar" && chartLimit !== "all") {
+      return ordered.slice(0, Number(chartLimit))
+    }
+    return ordered
+  }, [activeVizKeys.yAxisKeys, chartLimit, data, densityDiagnostics.overflowStrategy, renderType, sortChartByMetric])
+
+  const lineAxisDiagnostics = useMemo(() => {
+    return buildLineAxisDiagnostics(plottedData, activeVizKeys.xAxisKey, availableChartWidth)
+  }, [activeVizKeys.xAxisKey, availableChartWidth, plottedData])
+
+  const heatmapLabels = useMemo(() => {
+    if (renderType !== "heatmap" || !activeVizKeys.xAxisKey || !activeVizKeys.yAxisKeys) {
+      return { xLabels: [] as string[], yLabels: [] as string[] }
+    }
+    const xLabels = Array.from(new Set(data.map(d => String(d[activeVizKeys.xAxisKey!]))))
+    const yLabels = Array.from(new Set(data.map(d => String(d[activeVizKeys.yAxisKeys![0]]))))
+    if (densityDiagnostics.overflowStrategy === "compact-grid" && chartLimit !== "all") {
+      return {
+        xLabels: xLabels.slice(0, Number(chartLimit)),
+        yLabels: yLabels.slice(0, Number(chartLimit)),
+      }
+    }
+    return { xLabels, yLabels }
+  }, [activeVizKeys.xAxisKey, activeVizKeys.yAxisKeys, chartLimit, data, densityDiagnostics.overflowStrategy, renderType])
+
+  const chartMetadata = useMemo(() => {
+    const categoryKey = activeVizKeys.xAxisKey
+    const metricKeys = activeVizKeys.yAxisKeys || []
+    const primaryMetric = metricKeys[0]
+    const categoryCount = uniqueCount(data, categoryKey)
+    const isSmallComparison = renderType === "bar" && categoryCount >= 2 && categoryCount <= 4
+    const isDense = densityDiagnostics.isOvercrowded || data.length > 12 || categoryCount > 10
+    const chartHeight = renderType === "bar"
+      ? isSmallComparison ? 240 : isDense ? 300 : 260
+      : renderType === "line"
+        ? isDense ? 300 : 260
+      : renderType === "scatter"
+          ? data.length > 50 ? 300 : 260
+          : renderType === "heatmap"
+            ? isDense ? 360 : 260
+            : 230
+    const margin = {
+      top: isSmallComparison ? 18 : 12,
+      right: isSmallComparison ? 28 : 18,
+      left: 8,
+      bottom: categoryCount > 6 ? 54 : 18,
+    }
+    const subtitleParts = [
+      primaryMetric ? labelize(primaryMetric) : null,
+      categoryKey ? `by ${labelize(categoryKey)}` : null,
+      isDense ? `${plottedData.length} plotted of ${data.length}` : null,
+    ].filter(Boolean)
+    const insight = buildGroundedInsight(data, categoryKey, primaryMetric)
+    const minPointWidth = renderType === "line" ? 18 : renderType === "bar" ? 72 : 14
+    const scrollWidth = densityDiagnostics.overflowStrategy === "normal"
+      ? "100%"
+      : Math.max(availableChartWidth, Math.min(Math.max(categoryCount, data.length) * minPointWidth, 5200))
+
+    return {
+      categoryKey,
+      metricKeys,
+      primaryMetric,
+      categoryCount,
+      isSmallComparison,
+      isDense,
+      chartHeight,
+      margin,
+      subtitle: subtitle || subtitleParts.join(" "),
+      insight,
+      containerClass: isSmallComparison ? "mx-auto w-full max-w-2xl" : "w-full",
+      barCategoryGap: isSmallComparison ? "42%" : categoryCount > 8 ? "18%" : "28%",
+      maxBarSize: isSmallComparison ? 64 : 46,
+      tickAngle: categoryCount > 6 || densityDiagnostics.longLabelCount > 0 ? -35 : 0,
+      tickAnchor: categoryCount > 6 || densityDiagnostics.longLabelCount > 0 ? "end" : "middle",
+      scrollWidth,
+      lineTickInterval: lineAxisDiagnostics.tickInterval,
+    }
+  }, [activeVizKeys, availableChartWidth, data, densityDiagnostics, lineAxisDiagnostics.tickInterval, plottedData.length, renderType, subtitle])
+
+  useEffect(() => {
+    console.log("Visualization layout diagnostics", {
+      chartType: densityDiagnostics.chartType,
+      rowCount: densityDiagnostics.rowCount,
+      categoryCount: densityDiagnostics.categoryCount,
+      labelDensity: densityDiagnostics.labelDensity,
+      overflowStrategy: densityDiagnostics.overflowStrategy,
+      renderedPointCount: densityDiagnostics.renderedPointCount,
+      selected_visualization_type: renderType,
+      detected_metric_columns: chartMetadata.metricKeys,
+      adaptive_layout_decisions: {
+        small_comparison: chartMetadata.isSmallComparison,
+        dense_result: chartMetadata.isDense,
+        chart_height: chartMetadata.chartHeight,
+        max_bar_size: chartMetadata.maxBarSize,
+        tick_angle: chartMetadata.tickAngle,
+        available_chart_width: densityDiagnostics.availableChartWidth,
+      },
+    })
+  }, [renderType, chartMetadata, densityDiagnostics])
+
+  useEffect(() => {
+    if (renderType !== "line") return
+    console.log("Line chart axis diagnostics", {
+      chartType: lineAxisDiagnostics.chartType,
+      pointCount: lineAxisDiagnostics.pointCount,
+      scrollEnabled: lineAxisDiagnostics.scrollEnabled,
+      innerChartWidth: lineAxisDiagnostics.innerChartWidth,
+      visibleTickInterval: lineAxisDiagnostics.tickInterval,
+      overflowStrategy: lineAxisDiagnostics.overflowStrategy,
+    })
+  }, [renderType, lineAxisDiagnostics])
+
   const allSwitchers: { type: VizType; label: string }[] = [
     { type: "bar", label: "Bar" },
     { type: "line", label: "Line" },
@@ -778,7 +1175,6 @@ export function ResultVisualizer({
     { type: "heatmap", label: "Heatmap" },
     { type: "geo", label: "Geo" },
     { type: "stat", label: "Stat" },
-    { type: "list", label: "List" },
   ]
 
   if (!mounted) {
@@ -803,8 +1199,12 @@ export function ResultVisualizer({
     )
   }
 
+  const showDensityNotice = densityDiagnostics.isOvercrowded && ["bar", "line", "scatter", "heatmap"].includes(renderType)
+  const showLimitControls = (renderType === "bar" && densityDiagnostics.overflowStrategy === "top-n") ||
+    (renderType === "heatmap" && densityDiagnostics.overflowStrategy === "compact-grid")
+
   return (
-    <div className="space-y-4">
+    <div ref={chartShellRef} className="space-y-4">
       {/* Intent fallback notification */}
       {showIntentWarning && (
         <div className="rounded-lg border border-yellow-500/20 bg-yellow-500/5 p-2 text-[10px] text-yellow-500/90 leading-normal flex items-start gap-1.5">
@@ -812,6 +1212,12 @@ export function ResultVisualizer({
           <span>
             Requested <strong>{parsedIntent} chart</strong> was not compatible with this result shape, so Auto selected <strong>{viz.type} chart</strong> instead.
           </span>
+        </div>
+      )}
+
+      {initialChartType && !initialChartCompatible && (
+        <div className="rounded-lg border border-yellow-500/20 bg-yellow-500/5 p-2 text-[10px] leading-normal text-yellow-500/90">
+          Chart view unavailable because required fields were not returned.
         </div>
       )}
 
@@ -848,7 +1254,41 @@ export function ResultVisualizer({
             )
           })}
         </div>
+        {showLimitControls && (
+          <div className="flex flex-wrap items-center gap-1 rounded-lg border border-border/20 bg-secondary/15 p-1 select-none">
+            {[10, 25, "all"].map((limit) => (
+              <button
+                key={String(limit)}
+                onClick={() => setChartLimit(limit as 10 | 25 | "all")}
+                className={`rounded px-2.5 py-1 text-[9px] font-bold uppercase tracking-wider transition-all ${chartLimit === limit
+                    ? "bg-primary text-primary-foreground shadow"
+                    : "text-muted-foreground hover:bg-secondary/35 hover:text-foreground"
+                  }`}
+                title={limit === "all" ? "Render all chart data with scrolling" : `Show top ${limit} in chart`}
+              >
+                {limit === "all" ? "All" : `Top ${limit}`}
+              </button>
+            ))}
+            {renderType === "bar" && (
+              <label className="ml-1 flex items-center gap-1.5 px-2 text-[9px] font-bold uppercase tracking-wider text-muted-foreground">
+                <input
+                  type="checkbox"
+                  checked={sortChartByMetric}
+                  onChange={(event) => setSortChartByMetric(event.target.checked)}
+                  className="h-3 w-3 accent-primary"
+                />
+                Sort
+              </label>
+            )}
+          </div>
+        )}
       </div>
+
+      {showDensityNotice && (
+        <div className="rounded-lg border border-yellow-500/20 bg-yellow-500/5 p-2 text-[10px] leading-normal text-yellow-500/90">
+          Large result set detected. Showing {plottedData.length} in chart; full data is available in the Table tab.
+        </div>
+      )}
 
       {/* 1. STAT CARDS */}
       {renderType === "stat" && data.length > 0 && (
@@ -879,19 +1319,32 @@ export function ResultVisualizer({
       {/* 2. LINE CHART */}
       {renderType === "line" && activeVizKeys.xAxisKey && activeVizKeys.yAxisKeys && (
         <div className="space-y-2">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-1.5">
               <LineIcon className="h-4 w-4 text-primary" />
               <span className="text-xs font-semibold text-foreground/80 tracking-wide uppercase">
                 {finalTitle}
               </span>
             </div>
-            {subtitle && <span className="text-[10px] text-muted-foreground">{subtitle}</span>}
+            {chartMetadata.subtitle && <span className="text-[10px] text-muted-foreground">{chartMetadata.subtitle}</span>}
           </div>
+          {chartMetadata.insight && (
+            <p className="text-xs leading-relaxed text-muted-foreground">{chartMetadata.insight}</p>
+          )}
+          {lineAxisDiagnostics.scrollEnabled && (
+            <p className="text-[10px] text-muted-foreground/80">Scroll horizontally to explore full trend</p>
+          )}
 
-          <div className="h-52 w-full pt-4">
-            <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={data} margin={{ top: 5, right: 10, left: -10, bottom: 5 }}>
+          <div className="w-full overflow-x-auto pb-2">
+            <div
+              className="pt-2"
+              style={{
+                height: chartMetadata.chartHeight,
+                width: lineAxisDiagnostics.scrollEnabled ? lineAxisDiagnostics.innerChartWidth : "100%",
+              }}
+            >
+              <ResponsiveContainer width="100%" height="100%">
+              <LineChart data={plottedData} margin={chartMetadata.margin}>
                 <defs>
                   {activeVizKeys.yAxisKeys.map((key, i) => {
                     const colors = ["var(--chart-1)", "var(--chart-2)", "var(--chart-3)"]
@@ -910,15 +1363,27 @@ export function ResultVisualizer({
                   fontSize={9}
                   tickLine={false}
                   axisLine={false}
-                  dy={6}
+                  dy={8}
+                  interval={0}
+                  ticks={lineAxisDiagnostics.ticks}
+                  angle={lineAxisDiagnostics.tickAngle}
+                  textAnchor={lineAxisDiagnostics.tickAnchor}
+                  tickFormatter={(v) => {
+                    const label = String(v ?? "")
+                    return label.length > lineAxisDiagnostics.tickMaxLength
+                      ? `${label.slice(0, lineAxisDiagnostics.tickMaxLength - 1)}...`
+                      : label
+                  }}
+                  label={{ value: labelize(activeVizKeys.xAxisKey), position: "insideBottom", offset: -12, fill: "var(--muted-foreground)", fontSize: 10 }}
                 />
                 <YAxis
                   stroke="var(--muted-foreground)"
                   fontSize={9}
                   tickLine={false}
                   axisLine={false}
-                  tickFormatter={(v) => typeof v === 'number' ? v.toLocaleString() : v}
-                  dx={-6}
+                  tickFormatter={formatCompactValue}
+                  width={54}
+                  label={{ value: labelize(activeVizKeys.yAxisKeys[0]), angle: -90, position: "insideLeft", fill: "var(--muted-foreground)", fontSize: 10 }}
                 />
                 <Tooltip content={<CustomTooltip />} />
                 <Legend
@@ -936,15 +1401,16 @@ export function ResultVisualizer({
                       type="monotone"
                       dataKey={key}
                       stroke={colors[i % colors.length]}
-                      strokeWidth={2}
-                      dot={{ r: 2.5, strokeWidth: 1, fill: "var(--background)" }}
+                      strokeWidth={2.25}
+                      dot={plottedData.length <= 24 ? { r: 2.5, strokeWidth: 1, fill: "var(--background)" } : false}
                       activeDot={{ r: 4.5, strokeWidth: 0 }}
-                      animationDuration={600}
+                      animationDuration={700}
                     />
                   )
                 })}
               </LineChart>
             </ResponsiveContainer>
+            </div>
           </div>
         </div>
       )}
@@ -952,19 +1418,23 @@ export function ResultVisualizer({
       {/* 3. BAR CHART */}
       {renderType === "bar" && activeVizKeys.xAxisKey && activeVizKeys.yAxisKeys && (
         <div className="space-y-2">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-1.5">
               <BarChart3 className="h-4 w-4 text-primary" />
               <span className="text-xs font-semibold text-foreground/80 tracking-wide uppercase">
                 {finalTitle}
               </span>
             </div>
-            {subtitle && <span className="text-[10px] text-muted-foreground">{subtitle}</span>}
+            {chartMetadata.subtitle && <span className="text-[10px] text-muted-foreground">{chartMetadata.subtitle}</span>}
           </div>
+          {chartMetadata.insight && (
+            <p className="text-xs leading-relaxed text-muted-foreground">{chartMetadata.insight}</p>
+          )}
 
-          <div className="h-52 w-full pt-4">
+          <div className={`${chartMetadata.containerClass} overflow-x-auto pb-2`}>
+            <div className="pt-2" style={{ height: chartMetadata.chartHeight, width: chartMetadata.scrollWidth }}>
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={data} margin={{ top: 5, right: 10, left: -10, bottom: 5 }}>
+              <BarChart data={plottedData} margin={chartMetadata.margin} barCategoryGap={chartMetadata.barCategoryGap}>
                 <defs>
                   <linearGradient id="barGradient" x1="0" y1="0" x2="0" y2="1">
                     <stop offset="5%" stopColor="var(--chart-1)" stopOpacity={0.8} />
@@ -978,25 +1448,41 @@ export function ResultVisualizer({
                   fontSize={9}
                   tickLine={false}
                   axisLine={false}
-                  dy={6}
+                  dy={8}
+                  interval={0}
+                  angle={chartMetadata.tickAngle}
+                  textAnchor={chartMetadata.tickAnchor as "middle" | "end"}
+                  tickFormatter={(v) => String(v).length > 18 ? `${String(v).slice(0, 17)}...` : String(v)}
+                  label={{ value: labelize(activeVizKeys.xAxisKey), position: "insideBottom", offset: -12, fill: "var(--muted-foreground)", fontSize: 10 }}
                 />
                 <YAxis
                   stroke="var(--muted-foreground)"
                   fontSize={9}
                   tickLine={false}
                   axisLine={false}
-                  tickFormatter={(v) => typeof v === 'number' ? v.toLocaleString() : v}
-                  dx={-6}
+                  tickFormatter={formatCompactValue}
+                  width={54}
+                  label={{ value: labelize(activeVizKeys.yAxisKeys[0]), angle: -90, position: "insideLeft", fill: "var(--muted-foreground)", fontSize: 10 }}
                 />
                 <Tooltip content={<CustomTooltip />} />
-                <Bar dataKey={activeVizKeys.yAxisKeys[0]} radius={[4, 4, 0, 0]} maxBarSize={45} animationDuration={500}>
-                  {data.map((entry: any, index: number) => {
+                <Bar dataKey={activeVizKeys.yAxisKeys[0]} radius={[5, 5, 0, 0]} maxBarSize={chartMetadata.maxBarSize} animationDuration={650}>
+                  {plottedData.map((entry: any, index: number) => {
                     const finalColor = entry.rawColor ? getThemeColor(entry.rawColor) : "url(#barGradient)"
                     return <Cell key={`cell-${index}`} fill={finalColor} />
                   })}
+                  {plottedData.length <= 8 && (
+                    <LabelList
+                      dataKey={activeVizKeys.yAxisKeys[0]}
+                      position="top"
+                      formatter={formatCompactValue}
+                      fill="var(--muted-foreground)"
+                      fontSize={10}
+                    />
+                  )}
                 </Bar>
               </BarChart>
             </ResponsiveContainer>
+            </div>
           </div>
         </div>
       )}
@@ -1004,19 +1490,22 @@ export function ResultVisualizer({
       {/* 4. SCATTER PLOT */}
       {renderType === "scatter" && activeVizKeys.xAxisKey && activeVizKeys.yAxisKeys && (
         <div className="space-y-2">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-1.5">
               <Compass className="h-4 w-4 text-primary animate-pulse" />
               <span className="text-xs font-semibold text-foreground/80 tracking-wide uppercase">
                 {finalTitle}
               </span>
             </div>
-            <span className="text-[10px] text-muted-foreground">Scatter Correlation Plot</span>
+            <span className="text-[10px] text-muted-foreground">
+              {labelize(activeVizKeys.yAxisKeys[0])} vs {labelize(activeVizKeys.xAxisKey)}
+            </span>
           </div>
 
-          <div className="h-52 w-full pt-4">
+          <div className="w-full overflow-x-auto pb-2">
+            <div className="pt-2" style={{ height: chartMetadata.chartHeight, width: chartMetadata.scrollWidth }}>
             <ResponsiveContainer width="100%" height="100%">
-              <ScatterChart margin={{ top: 5, right: 10, left: -10, bottom: 5 }}>
+              <ScatterChart margin={chartMetadata.margin}>
                 <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" strokeOpacity={0.5} vertical={false} />
                 <XAxis
                   type="number"
@@ -1027,6 +1516,8 @@ export function ResultVisualizer({
                   tickLine={false}
                   axisLine={false}
                   dy={6}
+                  tickFormatter={formatCompactValue}
+                  label={{ value: labelize(activeVizKeys.xAxisKey), position: "insideBottom", offset: -12, fill: "var(--muted-foreground)", fontSize: 10 }}
                 />
                 <YAxis
                   type="number"
@@ -1036,17 +1527,22 @@ export function ResultVisualizer({
                   fontSize={9}
                   tickLine={false}
                   axisLine={false}
-                  tickFormatter={(v) => typeof v === 'number' ? v.toLocaleString() : v}
-                  dx={-6}
+                  tickFormatter={formatCompactValue}
+                  width={54}
+                  label={{ value: labelize(activeVizKeys.yAxisKeys[0]), angle: -90, position: "insideLeft", fill: "var(--muted-foreground)", fontSize: 10 }}
                 />
                 <Tooltip content={<CustomTooltip />} />
-                <Scatter name={`${activeVizKeys.xAxisKey} vs ${activeVizKeys.yAxisKeys[0]}`} data={data} fill="var(--chart-1)">
-                  {data.map((entry, index) => (
-                    <Cell key={`cell-${index}`} fill="var(--chart-1)" fillOpacity={0.7} stroke="var(--chart-1)" strokeWidth={1} />
+                <Scatter name={`${labelize(activeVizKeys.xAxisKey)} vs ${labelize(activeVizKeys.yAxisKeys[0])}`} data={plottedData} fill="var(--chart-1)" animationDuration={650}>
+                  {plottedData.map((entry, index) => (
+                    <Cell key={`cell-${index}`} fill="var(--chart-1)" fillOpacity={0.72} stroke="var(--chart-1)" strokeWidth={1} />
                   ))}
                 </Scatter>
+                {plottedData.length > 180 && (
+                  <Brush height={18} travellerWidth={8} stroke="var(--chart-1)" />
+                )}
               </ScatterChart>
             </ResponsiveContainer>
+            </div>
           </div>
         </div>
       )}
@@ -1066,22 +1562,27 @@ export function ResultVisualizer({
             </span>
           </div>
 
-          <div className="overflow-x-auto pb-2">
-            <div className="min-w-[400px] select-none p-1">
+          <div className="max-h-[420px] overflow-auto pb-2">
+            <div
+              className="select-none p-1"
+              style={{
+                minWidth: Math.max(420, heatmapLabels.xLabels.length * 72 + 96),
+              }}
+            >
               <div className="flex">
-                <div className="w-16 flex-shrink-0 text-[8px] font-bold text-muted-foreground/40 border-r border-border/10 pr-2 text-right self-end pb-1 truncate">
+                <div className="sticky left-0 z-10 w-24 flex-shrink-0 bg-background text-[8px] font-bold text-muted-foreground/40 border-r border-border/10 pr-2 text-right self-end pb-1 truncate">
                   {activeVizKeys.yAxisKeys[0]} \ {activeVizKeys.xAxisKey}
                 </div>
-                {Array.from(new Set(data.map(d => String(d[activeVizKeys.xAxisKey!])))).slice(0, 8).map(x => (
-                  <div key={x} className="flex-1 text-center text-[9px] font-semibold text-muted-foreground truncate px-1">
+                {heatmapLabels.xLabels.map(x => (
+                  <div key={x} className="w-[72px] flex-shrink-0 text-center text-[9px] font-semibold text-muted-foreground truncate px-1" title={x}>
                     {x}
                   </div>
                 ))}
               </div>
 
               <div className="space-y-1 mt-1">
-                {Array.from(new Set(data.map(d => String(d[activeVizKeys.yAxisKeys![0]])))).slice(0, 8).map(y => {
-                  const xLabels = Array.from(new Set(data.map(d => String(d[activeVizKeys.xAxisKey!])))).slice(0, 8)
+                {heatmapLabels.yLabels.map(y => {
+                  const xLabels = heatmapLabels.xLabels
                   const valKey = activeVizKeys.yAxisKeys![1]
                   const values = data.map(d => Number(d[valKey]) || 0)
                   const maxVal = Math.max(...values, 1)
@@ -1095,7 +1596,7 @@ export function ResultVisualizer({
 
                   return (
                     <div key={y} className="flex items-center">
-                      <div className="w-16 flex-shrink-0 text-[9px] font-semibold text-muted-foreground/80 text-right pr-2 truncate">
+                      <div className="sticky left-0 z-10 w-24 flex-shrink-0 bg-background text-[9px] font-semibold text-muted-foreground/80 text-right pr-2 truncate" title={y}>
                         {y}
                       </div>
                       {xLabels.map(x => {
@@ -1109,10 +1610,10 @@ export function ResultVisualizer({
                           <div
                             key={x}
                             style={{ backgroundColor: bgCol }}
-                            className="flex-1 h-6 rounded-md m-0.5 border border-transparent hover:border-cyan-400/50 hover:scale-105 transition-all flex items-center justify-center cursor-help"
+                            className="h-6 w-[72px] flex-shrink-0 rounded-md m-0.5 border border-transparent hover:border-cyan-400/50 hover:scale-105 transition-all flex items-center justify-center cursor-help"
                             title={`${x} x ${y}: ${val}`}
                           >
-                            <span className="text-[9px] font-bold text-white/90">
+                            <span className="truncate px-1 text-[9px] font-bold text-white/90">
                               {val > 0 ? val.toLocaleString() : ""}
                             </span>
                           </div>
@@ -1160,7 +1661,7 @@ export function ResultVisualizer({
               return (
                 <motion.div
                   key={`${value}-${idx}`}
-                  className="rounded-xl border border-border/40 bg-[#0c0a09]/30 m-0.5 p-4 shadow-sm backdrop-blur-sm transition-all hover:border-primary/30 hover:bg-[#0c0a09]/50 flex items-center gap-3"
+                  className="rounded-xl border border-border/50 bg-card/80 m-0.5 p-4 shadow-sm backdrop-blur-sm transition-all hover:border-primary/30 hover:bg-secondary/40 dark:bg-[#0c0a09]/30 dark:hover:bg-[#0c0a09]/50 flex items-center gap-3"
                   initial={{ opacity: 0, y: 6 }}
                   animate={{ opacity: 1, y: 0 }}
                   transition={{ duration: 0.2, delay: Math.min(idx * 0.03, 0.5) }}

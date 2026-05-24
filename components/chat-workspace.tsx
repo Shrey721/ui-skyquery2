@@ -21,7 +21,7 @@ import {
 
 import type { ChatMessage } from "@/app/page"
 import type { MockResponse, ChartBar } from "@/lib/mock-data"
-import { ResultVisualizer, parseUserIntent } from "./result-visualizer"
+import { ResultVisualizer, detectVisualizationIntent, getCompatibleVisualizations, inferVisualization } from "./result-visualizer"
 import { detectGeoCoordinateKeys } from "./geo-map"
 
 interface ChatWorkspaceProps {
@@ -33,6 +33,7 @@ interface ChatWorkspaceProps {
 }
 
 type ActiveTab = "chart" | "table" | "sql" | "export"
+type ChartSubtype = "stat" | "line" | "bar" | "scatter" | "heatmap" | "geo" | "list"
 
 const METADATA_RESULT_COLUMNS = new Set([
   "table_count",
@@ -44,6 +45,90 @@ const METADATA_RESULT_COLUMNS = new Set([
   "column_name",
   "data_type",
 ])
+
+const CHART_TYPES = new Set<ChartSubtype>(["stat", "line", "bar", "scatter", "heatmap", "geo", "list"])
+
+function normalizeChartType(value: any): ChartSubtype | null {
+  if (!value) return null
+  const normalized = String(value).toLowerCase().replace(/[^a-z]+/g, "_").replace(/^_+|_+$/g, "")
+  if (normalized.includes("bar") || normalized.includes("column") || normalized.includes("histogram")) return "bar"
+  if (normalized.includes("line") || normalized.includes("trend") || normalized.includes("time_series")) return "line"
+  if (normalized.includes("scatter") || normalized.includes("correlation")) return "scatter"
+  if (normalized.includes("heat")) return "heatmap"
+  if (normalized.includes("geo") || normalized.includes("map")) return "geo"
+  if (normalized.includes("stat") || normalized.includes("kpi") || normalized.includes("card")) return "stat"
+  if (normalized.includes("list")) return "list"
+  return CHART_TYPES.has(normalized as ChartSubtype) ? normalized as ChartSubtype : null
+}
+
+function findBackendChartSuggestion(...sources: any[]): ChartSubtype | null {
+  const seen = new Set<any>()
+  const preferredKeys = /^(chart|chart_type|charttype|chart_suggestion|visualization|visualization_type|selected_chart_mode|primary_view|type|kind|mode)$/i
+
+  const visit = (value: any, depth = 0): ChartSubtype | null => {
+    if (value == null || depth > 4) return null
+    const direct = normalizeChartType(value)
+    if (direct && typeof value !== "object") return direct
+    if (typeof value !== "object" || seen.has(value)) return null
+    seen.add(value)
+
+    for (const [key, nested] of Object.entries(value)) {
+      if (preferredKeys.test(key)) {
+        const match = normalizeChartType(nested)
+        if (match) return match
+      }
+    }
+    for (const nested of Object.values(value)) {
+      const match = visit(nested, depth + 1)
+      if (match) return match
+    }
+    return null
+  }
+
+  for (const source of sources) {
+    const match = visit(source)
+    if (match) return match
+  }
+  return null
+}
+
+function isPlainTableIntent(query: string): boolean {
+  const q = query.toLowerCase()
+  return /\b(show|list|preview|display|get)\b.*\b(records|rows|table|raw)\b/.test(q) ||
+    /\b(all records|all rows|as table|in a table|table view|raw data|preview rows)\b/.test(q)
+}
+
+function isHighConfidenceChartIntent(query: string): boolean {
+  const intent = detectVisualizationIntent(query)
+  if (intent.type && intent.type !== "table" && intent.confidence >= 0.7) return true
+  const q = query.toLowerCase()
+  return /\b(compare|comparison|ranking|ranked|top|bottom|trend|over time|by\s+\w+|versus|vs|correlation|distribution|breakdown)\b/.test(q)
+}
+
+function pickBestSupportedChart(supported: ChartSubtype[], preferred: ChartSubtype | null): ChartSubtype | null {
+  if (preferred && supported.includes(preferred)) return preferred
+  const priority: ChartSubtype[] = ["bar", "line", "geo", "scatter", "heatmap", "stat"]
+  return priority.find(type => supported.includes(type)) || null
+}
+
+function describeBarAvailability(headers: string[], rows: any[], supported: ChartSubtype[]): string {
+  if (supported.includes("bar")) return "true: categorical_or_text_dimension_and_numeric_measure_detected"
+  if (!rows.length) return "false: no_rows"
+  const numericHeaders = headers.filter(header => {
+    const values = rows.map(row => row?.[header]).filter(value => value !== null && value !== undefined && value !== "")
+    if (!values.length) return false
+    const numericMatches = values.filter(value => {
+      const cleaned = typeof value === "string" ? value.replace(/[$,%]/g, "").trim() : value
+      return cleaned !== "" && Number.isFinite(Number(cleaned))
+    }).length
+    return numericMatches / values.length > 0.8
+  })
+  const textHeaders = headers.filter(header => {
+    const values = rows.map(row => row?.[header]).filter(value => value !== null && value !== undefined && value !== "")
+    return values.some(value => !Number.isFinite(Number(typeof value === "string" ? value.replace(/[$,%]/g, "").trim() : value)))
+  })
+  return `false: text_dimensions=${textHeaders.length}, numeric_measures=${numericHeaders.length}`
+}
 
 function isMetadataResult(response: MockResponse): boolean {
   const intent = (response as any).result_intent
@@ -538,7 +623,7 @@ function MessageResult({
   const metadataResult = isMetadataResult(response);
   const selectedHeader = rendering.header || null;
 
-  const parsedTabIntent = useMemo(() => {
+  const visualizationRouting = useMemo(() => {
     const rows = response.rows && response.rows.length > 0
       ? response.rows
       : (response.tableRows || []).map((tr) => {
@@ -549,27 +634,120 @@ function MessageResult({
           });
           return rowObj;
         });
+    const headers = response.tableHeaders || [];
+    const explicitIntent = detectVisualizationIntent(userQuery || "");
+    const userRequestedChart = explicitIntent.type && explicitIntent.type !== "table"
+      ? explicitIntent.type as ChartSubtype
+      : null;
+    const backendChartSuggestion = findBackendChartSuggestion(
+      rendering,
+      (response as any).chart_suggestion,
+      (response as any).chartSuggestion,
+      (response as any).result_shaper,
+      (response as any).execution,
+      (response as any).visualization,
+      response,
+    );
+    const resultShapeChartType = normalizeChartType(inferVisualization(headers, rows).type);
+    const compatibleCharts = getCompatibleVisualizations(headers, rows);
+    const bestSupportedChart = pickBestSupportedChart(compatibleCharts, resultShapeChartType);
     const geoDetection = detectGeoCoordinateKeys(rows, response.tableHeaders || []);
-    const geoIntent = parseUserIntent(userQuery || "") === "geo";
     const backendGeo =
       String(rendering.primary_view || rendering.visualization_type || rendering.selected_chart_mode || "").toLowerCase() === "geo" ||
       Number(rendering.geo_confidence || 0) >= 0.75;
-    if ((geoIntent || backendGeo) && ((geoDetection.latKey && geoDetection.lonKey) || geoDetection.geometryKey) && geoDetection.confidence >= 0.6) return "chart";
-    if (rendering.default_tab === "table" || rendering.default_tab === "overview") return "table";
-    if (rendering.default_tab === "sql") return "sql";
-    if (rendering.default_tab === "export") return "export";
-    if (rendering.default_tab === "chart") return "chart";
-    if (metadataResult) return "table";
-    if (!userQuery) return "chart";
-    const q = userQuery.toLowerCase();
-    if (q.includes("table") || q.includes("raw") || q.includes("rows") || q.includes("records")) {
-      return "table";
+    const compatible = (type: ChartSubtype | null) => Boolean(type && compatibleCharts.includes(type));
+    const geoCompatible = ((geoDetection.latKey && geoDetection.lonKey) || geoDetection.geometryKey) && geoDetection.confidence >= 0.6;
+
+    let finalActiveTab: ActiveTab = "table";
+    let finalChartSubtype: ChartSubtype | null = null;
+    let fallbackReason: string | null = null;
+
+    if (explicitIntent.type === "table") {
+      finalActiveTab = "table";
+      fallbackReason = "explicit_table_request";
+    } else if (userRequestedChart) {
+      if (compatible(userRequestedChart)) {
+        finalActiveTab = "chart";
+        finalChartSubtype = userRequestedChart;
+      } else if (explicitIntent.confidence >= 0.75 && bestSupportedChart) {
+        finalActiveTab = "chart";
+        finalChartSubtype = bestSupportedChart;
+        fallbackReason = "requested_chart_unsupported_used_best_supported";
+      } else {
+        finalActiveTab = "table";
+        fallbackReason = "explicit_chart_fields_unavailable";
+      }
+    } else if (backendChartSuggestion && compatible(backendChartSuggestion)) {
+      finalActiveTab = "chart";
+      finalChartSubtype = backendChartSuggestion;
+    } else if ((backendGeo || backendChartSuggestion === "geo") && geoCompatible) {
+      finalActiveTab = "chart";
+      finalChartSubtype = "geo";
+    } else if (rendering.default_tab === "sql") {
+      finalActiveTab = "sql";
+    } else if (rendering.default_tab === "export") {
+      finalActiveTab = "export";
+    } else if (rendering.default_tab === "chart" && compatible(resultShapeChartType)) {
+      finalActiveTab = "chart";
+      finalChartSubtype = resultShapeChartType;
+    } else if (metadataResult) {
+      finalActiveTab = "table";
+      fallbackReason = "metadata_result_defaults_to_table";
+    } else if (isPlainTableIntent(userQuery || "")) {
+      finalActiveTab = "table";
+      fallbackReason = "plain_table_or_preview_request";
+    } else if (isHighConfidenceChartIntent(userQuery || "") && bestSupportedChart) {
+      finalActiveTab = "chart";
+      finalChartSubtype = bestSupportedChart;
+    } else if (rendering.default_tab === "table" || rendering.default_tab === "overview") {
+      finalActiveTab = "table";
+    } else if (compatible(resultShapeChartType) && response.resultType === "chart") {
+      finalActiveTab = "chart";
+      finalChartSubtype = resultShapeChartType;
+    } else {
+      finalActiveTab = "table";
+      fallbackReason = "default_table";
     }
-    if (q.includes("sql") || q.includes("query code")) {
-      return "sql";
+
+    console.log("Visualization routing diagnostics", {
+      explicit_visualization_terms_detected: explicitIntent.explicitTerms,
+      normalized_visualization_intent: explicitIntent.normalizedIntent,
+      explicit_visualization_intent: explicitIntent.explicit ? explicitIntent.type : null,
+      requested_chart_type: userRequestedChart,
+      supported_chart_types: compatibleCharts,
+      backend_chart_suggestion: backendChartSuggestion,
+      result_shape_chart_type: resultShapeChartType,
+      final_active_tab: finalActiveTab,
+      final_default_chart_type: finalChartSubtype,
+      final_chart_subtype: finalChartSubtype,
+      why_bar_available_true_false: describeBarAvailability(headers, rows, compatibleCharts),
+      previous_chart_state_reused: false,
+      fallback_reason: fallbackReason,
+    });
+
+    return { activeTab: finalActiveTab, chartSubtype: finalChartSubtype, fallbackReason };
+  }, [
+    userQuery,
+    metadataResult,
+    rendering,
+    response,
+    response.rows,
+    response.tableRows,
+    response.tableHeaders,
+    response.resultType,
+  ]);
+
+  const parsedTabIntent = visualizationRouting.activeTab;
+  const initialChartType = visualizationRouting.chartSubtype;
+
+  useEffect(() => {
+    if (visualizationRouting.fallbackReason === "explicit_chart_fields_unavailable") {
+      console.log("Chart view unavailable because required fields were not returned.", {
+        requested_chart_type: initialChartType,
+        fallback_reason: visualizationRouting.fallbackReason,
+      });
     }
-    return "chart";
-  }, [userQuery, metadataResult, rendering.default_tab, rendering.primary_view, rendering.visualization_type, rendering.selected_chart_mode, rendering.geo_confidence, response.rows, response.tableRows, response.tableHeaders]);
+  }, [visualizationRouting.fallbackReason, initialChartType]);
 
   const [activeTab, setActiveTab] = useState<ActiveTab>(parsedTabIntent)
   const [isPinned, setIsPinned] = useState(false)
@@ -579,10 +757,14 @@ function MessageResult({
   const [tablePage, setTablePage] = useState(0)
   const [tableRowsPerPage, setTableRowsPerPage] = useState(30)
   const loggedResultKey = useRef<string | null>(null)
+  const initializedTabResultKey = useRef<string | null>(null)
 
   useEffect(() => {
+    const resultKey = messageId || `${response.sql || ""}:${response.summary || ""}:${response.rowCount || 0}`;
+    if (initializedTabResultKey.current === resultKey) return;
+    initializedTabResultKey.current = resultKey;
     setActiveTab(parsedTabIntent)
-  }, [parsedTabIntent, messageId])
+  }, [parsedTabIntent, messageId, response.sql, response.summary, response.rowCount])
 
   const dynamicFollowUps = useMemo(() => {
     const backendChips = rendering.followup_chips || rendering.followups;
@@ -816,7 +998,7 @@ function MessageResult({
           </div>
         </div>
 
-        <div className="rounded-lg border border-border/40 bg-black/30 p-3">
+        <div className="rounded-lg border border-border/40 bg-secondary/40 p-3 dark:bg-black/30">
           <div className="mb-2 flex items-center justify-between gap-2">
             <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Generated SQL</span>
             <button
@@ -911,7 +1093,7 @@ function MessageResult({
             <button
               type="button"
               onClick={() => setShowDiagnostics(!showDiagnostics)}
-              className="text-[10px] text-zinc-400 hover:text-white underline cursor-pointer select-none font-medium"
+              className="text-[10px] text-muted-foreground hover:text-foreground underline cursor-pointer select-none font-medium"
             >
               {showDiagnostics ? "Hide Technical Details" : "Show Diagnostics"}
             </button>
@@ -920,7 +1102,7 @@ function MessageResult({
             The query could not be executed directly on the live Starburst backend. SkyQuery successfully engaged the secure sandbox engine to simulate and present high-fidelity query analysis.
           </p>
           {showDiagnostics && (
-            <p className="text-red-300/80 leading-relaxed font-mono bg-black/40 rounded p-2.5 border border-red-500/20 max-h-36 overflow-y-auto mt-2 select-text">
+            <p className="leading-relaxed font-mono rounded p-2.5 border border-red-500/20 max-h-36 overflow-y-auto mt-2 select-text bg-red-50 text-red-700 dark:bg-black/40 dark:text-red-300/80">
               {response.executionError}
             </p>
           )}
@@ -928,7 +1110,7 @@ function MessageResult({
       )}
 
       {rowsToUse.length === 0 ? (
-        <div className="rounded-xl border border-border/30 bg-[#0c0a09]/30 p-6 text-center space-y-4 backdrop-blur-sm animate-in fade-in duration-200">
+        <div className="rounded-xl border border-border/40 bg-card/80 p-6 text-center space-y-4 backdrop-blur-sm animate-in fade-in duration-200">
           <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-full bg-secondary/50 text-muted-foreground">
             <Search className="h-5 w-5" />
           </div>
@@ -1046,6 +1228,12 @@ function MessageResult({
 
             {/* Tab content */}
             <div className="p-4">
+              {visualizationRouting.fallbackReason === "explicit_chart_fields_unavailable" && (
+                <div className="mb-3 rounded-lg border border-yellow-500/20 bg-yellow-500/5 p-2 text-[10px] leading-normal text-yellow-500/90">
+                  Chart view unavailable because required fields were not returned.
+                </div>
+              )}
+
               {activeTab === "chart" && (
                 <ResultVisualizer
                   headers={response.tableHeaders}
@@ -1056,6 +1244,7 @@ function MessageResult({
                   mockChartBars={response.chartBars}
                   rendering={rendering}
                   queryResultId={messageId}
+                  initialChartType={initialChartType}
                 />
               )}
 
@@ -1146,7 +1335,7 @@ function MessageResult({
 
               {activeTab === "sql" && (
                 <div className="relative">
-                  <pre className="overflow-x-auto rounded-lg bg-black/30 p-4 font-mono text-xs leading-relaxed text-foreground/80 pr-24 select-text">
+                  <pre className="overflow-x-auto rounded-lg bg-secondary/50 p-4 font-mono text-xs leading-relaxed text-foreground/80 pr-24 select-text dark:bg-black/30">
                     <code>{response.sql || "-- No SQL was generated for this custom action."}</code>
                   </pre>
                   <button
@@ -1157,7 +1346,7 @@ function MessageResult({
                         setTimeout(() => setCopiedSql(false), 2000);
                       }
                     }}
-                    className="absolute right-3 top-3 rounded-lg border border-border/40 bg-secondary/80 p-1.5 text-foreground transition-all hover:bg-secondary cursor-pointer hover:border-primary/40 hover:text-white opacity-50 hover:opacity-100"
+                    className="absolute right-3 top-3 rounded-lg border border-border/40 bg-secondary/80 p-1.5 text-foreground transition-all hover:bg-secondary cursor-pointer hover:border-primary/40 hover:text-foreground opacity-60 hover:opacity-100"
                     title={copiedSql ? "Copied!" : "Copy SQL"}
                   >
                     {copiedSql ? (
@@ -1248,7 +1437,7 @@ function MessageResult({
             <button
               key={fu}
               onClick={() => onFollowUp(fu, buildFollowUpContext(fu))}
-              className="flex items-center gap-1.5 rounded-full border border-border/40 bg-secondary/30 px-3.5 py-1.5 text-xs text-muted-foreground transition-all hover:border-primary/30 hover:bg-secondary/50 hover:text-white"
+              className="flex items-center gap-1.5 rounded-full border border-border/40 bg-secondary/30 px-3.5 py-1.5 text-xs text-muted-foreground transition-all hover:border-primary/30 hover:bg-secondary/50 hover:text-foreground"
             >
               {fu}
               <ArrowUpRight className="h-3 w-3" />

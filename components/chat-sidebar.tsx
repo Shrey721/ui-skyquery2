@@ -109,7 +109,7 @@ const INTERNAL_METADATA_TABLE_NAMES = new Set([
 ])
 
 function splitCatalogSchema(value: string) {
-  const [catalog = "default", schema = "default"] = (value || "").split(".")
+  const [catalog = "", schema = ""] = (value || "").split(".")
   return { catalog, schema }
 }
 
@@ -130,8 +130,8 @@ function groupSchemaTables(schemaTables: any[], activeCatalogSchema: string) {
       typeof table === "string"
         ? table
         : tableField(table, ["table_name", "name", "table"])
-    const catalogName = tableField(table, ["catalog", "table_catalog"], fallback.catalog)
-    const schemaName = tableField(table, ["schema_name", "schema", "table_schema"], fallback.schema)
+    const catalogName = tableField(table, ["catalog", "table_catalog"], fallback.catalog) || "catalog"
+    const schemaName = tableField(table, ["schema_name", "schema", "table_schema"], fallback.schema) || "schema"
 
     if (!tableName) return
     if (INTERNAL_SCHEMA_NAMES.has(schemaName.toLowerCase())) return
@@ -360,7 +360,7 @@ export function ChatSidebar({
             <div className="mb-3 flex items-center justify-between gap-2 text-sm text-[#10b981]">
               <div className="flex items-center gap-2 truncate">
                 <Database className="h-4 w-4 shrink-0" />
-                <span className="font-medium truncate" title={activeCatalogSchema}>{activeCatalogSchema}</span>
+                <span className="font-medium truncate" title="Data Catalog">Data Catalog</span>
               </div>
               {onDisconnectDB && (
                 <button

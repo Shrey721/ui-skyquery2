@@ -222,6 +222,41 @@ function makeQueryMarkerIcon(L: any) {
 // ─────────────────────────────────────────────────────
 // Main Map Renderer — with proper invalidateSize handling
 // ─────────────────────────────────────────────────────
+type ClusterableGeoPoint = { lat: number; lon: number; popupHtml: string; icon: any }
+
+function clusterGeoPoints(points: ClusterableGeoPoint[]) {
+  if (points.length <= 120) {
+    return points.map(point => ({ ...point, count: 1 }))
+  }
+  const precision = points.length > 1000 ? 0 : points.length > 350 ? 1 : 2
+  const buckets = new Map<string, { latSum: number; lonSum: number; count: number; points: ClusterableGeoPoint[] }>()
+  points.forEach(point => {
+    const key = `${point.lat.toFixed(precision)}:${point.lon.toFixed(precision)}`
+    const bucket = buckets.get(key) || { latSum: 0, lonSum: 0, count: 0, points: [] }
+    bucket.latSum += point.lat
+    bucket.lonSum += point.lon
+    bucket.count += 1
+    bucket.points.push(point)
+    buckets.set(key, bucket)
+  })
+
+  return Array.from(buckets.values()).map(bucket => {
+    const first = bucket.points[0]
+    return {
+      lat: bucket.latSum / bucket.count,
+      lon: bucket.lonSum / bucket.count,
+      popupHtml: bucket.count === 1
+        ? first.popupHtml
+        : `<div style="background:#0f172a;border:1px solid #1e293b;border-radius:10px;padding:12px;min-width:160px;font-family:'Geist',sans-serif;color:#f1f5f9">
+            <div style="font-size:12px;font-weight:700;margin-bottom:4px">${bucket.count} nearby points</div>
+            <div style="font-size:10px;color:#94a3b8">Zoom in for more detail.</div>
+          </div>`,
+      icon: first.icon,
+      count: bucket.count,
+    }
+  })
+}
+
 interface MapCoreProps {
   geoRows: GeoRow[]
   aircraft: LiveAircraft[]
@@ -385,8 +420,17 @@ function MapCore({ geoRows, aircraft, mode, height = 550, fillParent = false, on
       return
     }
 
-    const newMarkers = points.map(p => {
-      const m = L.marker([p.lat, p.lon], { icon: p.icon }).addTo(map)
+    const drawablePoints = clusterGeoPoints(points)
+    const newMarkers = drawablePoints.map(p => {
+      const m = p.count > 1
+        ? L.circleMarker([p.lat, p.lon], {
+          radius: Math.min(10 + Math.log2(p.count) * 3, 28),
+          color: "#22d3ee",
+          weight: 1.5,
+          fillColor: "#0891b2",
+          fillOpacity: 0.55,
+        }).addTo(map)
+        : L.marker([p.lat, p.lon], { icon: p.icon }).addTo(map)
       m.bindPopup(p.popupHtml, { className: "geo-popup", maxWidth: 280, closeButton: false })
       return m
     })
@@ -414,6 +458,7 @@ function MapCore({ geoRows, aircraft, mode, height = 550, fillParent = false, on
       selected_chart_mode: mode,
       geo_points_detected: points.length,
       geo_markers_rendered: newMarkers.length,
+      overflowStrategy: points.length > newMarkers.length ? "clustered" : "normal",
       query_result_layer_active: mode === "query",
       map_ready: true,
       hydration_complete: true,

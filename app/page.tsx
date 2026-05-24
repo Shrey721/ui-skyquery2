@@ -1,6 +1,6 @@
 ﻿"use client"
 
-import { useState, useCallback, useEffect } from "react"
+import { useState, useCallback, useEffect, useRef } from "react"
 import { AnimatePresence, motion } from "framer-motion"
 import { PanelLeft, LogOut } from "lucide-react"
 import { AnimatedWave } from "@/components/animated-wave"
@@ -9,7 +9,7 @@ import { ChatSidebar } from "@/components/chat-sidebar"
 import { ChatWorkspace } from "@/components/chat-workspace"
 import { ChatInputBar } from "@/components/chat-input-bar"
 import { ThinkingTransition } from "@/components/thinking-transition"
-import { executeQuery, getCurrentUser, getGithubLoginUrl, logoutUser, getActiveConnection, getMetadataSchema, testConnection, fullConnect, discoverMetadata, disconnectConnection, discoverSources, saveSelectedSources, refreshSelectedContext } from "@/lib/api"
+import { executeQuery, getCurrentUser, getGithubLoginUrl, logoutUser, getActiveConnection, getMetadataSchema, testConnection, fullConnect, discoverMetadata, disconnectConnection, discoverSources, saveSelectedSources, refreshSelectedContext, getChatHistory, saveChatHistory } from "@/lib/api"
 import { SkyQueryLogo } from "@/components/skyquery-logo"
 import { ThemeToggle } from "@/components/theme-toggle"
 import { AuthGate } from "@/components/auth-gate"
@@ -228,27 +228,102 @@ export default function SkyQueryApp() {
   const [isRefreshingMetadata, setIsRefreshingMetadata] = useState(false)
   const [avatarMenuOpen, setAvatarMenuOpen] = useState(false)
   const [isOnboardingCompleting, setIsOnboardingCompleting] = useState(false)
+  const [historyHydrated, setHistoryHydrated] = useState(false)
+  const lastSavedHistoryKey = useRef<string>("")
+  const activeQueryRef = useRef<{
+    requestId: string
+    sessionId: string
+    messageId: string
+    controller: AbortController
+    cancelled: boolean
+  } | null>(null)
 
   const currentSession = sessions.find((s) => s.id === currentSessionId) || null
 
-  // LocalStorage persistence helpers per user
-  const saveSessions = (username: string, sessionsList: ChatSession[], activeSessionId: string | null) => {
+  const isActiveQuery = useCallback((requestId: string, messageId: string) => {
+    const active = activeQueryRef.current
+    return Boolean(active && active.requestId === requestId && active.messageId === messageId && !active.cancelled)
+  }, [])
+
+  const clearActiveQuery = useCallback((requestId: string) => {
+    if (activeQueryRef.current?.requestId === requestId) {
+      activeQueryRef.current = null
+    }
+  }, [])
+
+  const stopActiveQuery = useCallback(() => {
+    const active = activeQueryRef.current
+    if (!active) return
+    active.cancelled = true
+    console.log("query_cancelled", {
+      requestId: active.requestId,
+      sessionId: active.sessionId,
+      messageId: active.messageId,
+    })
+    active.controller.abort()
+    console.log("request_aborted", {
+      requestId: active.requestId,
+      messageId: active.messageId,
+    })
+    setSessions((prev) =>
+      prev.map((s) =>
+        s.id === active.sessionId
+          ? {
+              ...s,
+              messages: s.messages.map((m) =>
+                m.id === active.messageId ? { ...m, isLoading: false } : m
+              ),
+            }
+          : s
+      )
+    )
+    activeQueryRef.current = null
+  }, [])
+
+  useEffect(() => {
+    return () => {
+      if (activeQueryRef.current) {
+        activeQueryRef.current.cancelled = true
+        activeQueryRef.current.controller.abort()
+        console.log("request_aborted", {
+          requestId: activeQueryRef.current.requestId,
+          reason: "unmount",
+        })
+        activeQueryRef.current = null
+      }
+    }
+  }, [])
+
+  // LocalStorage is only an optimistic cache; backend history is the source of truth.
+  const getUserHistoryStorageKey = (account: any) => `skyquery_sessions_user_${account?.id || account?.email || account?.username || "unknown"}`
+
+  const saveSessions = (storageKey: string, sessionsList: ChatSession[], activeSessionId: string | null) => {
     try {
       const data = {
         sessions: sessionsList,
         currentSessionId: activeSessionId
       };
-      localStorage.setItem(`skyquery_sessions_${username}`, JSON.stringify(data));
+      localStorage.setItem(storageKey, JSON.stringify(data));
     } catch (e) {
       console.error("Failed to save sessions to localStorage", e);
     }
   };
 
-  const loadSessions = (username: string) => {
+  const loadSessions = (storageKey: string, legacyUsername?: string) => {
     try {
-      const stored = localStorage.getItem(`skyquery_sessions_${username}`);
+      const stored = localStorage.getItem(storageKey);
       if (stored) {
         return JSON.parse(stored);
+      }
+      if (legacyUsername) {
+        const legacyStored = localStorage.getItem(`skyquery_sessions_${legacyUsername}`);
+        if (legacyStored) {
+          console.log("[History Restore] legacy local cache hit; will migrate to account key", {
+            storage_source: "localStorage_legacy",
+            legacy_key: `skyquery_sessions_${legacyUsername}`,
+          });
+          return JSON.parse(legacyStored);
+        }
       }
     } catch (e) {
       console.error("Failed to load sessions from localStorage", e);
@@ -256,9 +331,23 @@ export default function SkyQueryApp() {
     return { sessions: [], currentSessionId: null };
   };
 
-  const clearSessions = (username: string) => {
+  const mergeSessionLists = (backendSessions: ChatSession[] = [], localSessions: ChatSession[] = []) => {
+    const merged = new Map<string, ChatSession>();
+    backendSessions.forEach((session) => merged.set(session.id, session));
+    localSessions.forEach((session) => {
+      if (!merged.has(session.id)) merged.set(session.id, session);
+    });
+    return Array.from(merged.values()).sort((a, b) => {
+      const aTime = new Date(a.createdAt || a.messages?.[0]?.timestamp || 0).getTime();
+      const bTime = new Date(b.createdAt || b.messages?.[0]?.timestamp || 0).getTime();
+      return bTime - aTime;
+    });
+  };
+
+  const clearSessions = (storageKey: string, legacyUsername?: string) => {
     try {
-      localStorage.removeItem(`skyquery_sessions_${username}`);
+      localStorage.removeItem(storageKey);
+      if (legacyUsername) localStorage.removeItem(`skyquery_sessions_${legacyUsername}`);
     } catch (e) {
       console.error("Failed to clear sessions in localStorage", e);
     }
@@ -266,10 +355,30 @@ export default function SkyQueryApp() {
 
   // Auto-save sessions whenever sessions, currentSessionId, or user changes
   useEffect(() => {
-    if (user && user.username) {
-      saveSessions(user.username, sessions, currentSessionId);
+    if (user && historyHydrated) {
+      saveSessions(getUserHistoryStorageKey(user), sessions, currentSessionId);
+      const historyKey = JSON.stringify({ sessions, currentSessionId });
+      if (historyKey !== lastSavedHistoryKey.current) {
+        lastSavedHistoryKey.current = historyKey;
+        saveChatHistory({ sessions, currentSessionId })
+          .then((result) => {
+            console.log("[History Sync] backend save success", {
+              storage_source: result?.storage_source || "backend",
+              resolved_authenticated_user_id: result?.user_id || user.id,
+              conversation_count: result?.conversation_count ?? sessions.length,
+            });
+          })
+          .catch((error) => {
+            console.warn("[History Sync] backend save failed; local cache retained", {
+              storage_source: "local_cache",
+              resolved_authenticated_user_id: user.id,
+              conversation_count: sessions.length,
+              error: error?.message || String(error),
+            });
+          });
+      }
     }
-  }, [sessions, currentSessionId, user]);
+  }, [sessions, currentSessionId, user, historyHydrated]);
 
   // Fetch initial state
   useEffect(() => {
@@ -308,10 +417,52 @@ export default function SkyQueryApp() {
         console.log("[Auth Bootstrap] Session restored successfully for:", u.username);
         setUser(u);
 
-        // Restore user sessions from localStorage
-        const restored = loadSessions(u.username);
+        // Restore user sessions from backend first, with local cache as optimistic fallback/migration source.
+        const localRestored = loadSessions(getUserHistoryStorageKey(u), u.username);
+        console.log("[History Restore] local cache", {
+          storage_source: "localStorage",
+          resolved_authenticated_user_id: u.id,
+          local_cache_hit: localRestored.sessions.length > 0,
+          conversation_count: localRestored.sessions.length,
+        });
+
+        let restored = localRestored;
+        try {
+          const backendHistory = await getChatHistory();
+          const backendSessions = backendHistory?.sessions || [];
+          const mergedSessions = mergeSessionLists(backendSessions, localRestored.sessions);
+          const currentFromBackend = backendHistory?.currentSessionId;
+          const currentSessionId = currentFromBackend || localRestored.currentSessionId || mergedSessions[0]?.id || null;
+          restored = { sessions: mergedSessions, currentSessionId };
+          console.log("[History Restore] backend restore", {
+            storage_source: backendHistory?.storage_source || "backend",
+            resolved_authenticated_user_id: backendHistory?.user_id || u.id,
+            fetched_conversation_count: backendSessions.length,
+            merged_conversation_count: mergedSessions.length,
+            backend_restore_success: true,
+            local_cache_hit: localRestored.sessions.length > 0,
+          });
+          if (mergedSessions.length !== backendSessions.length) {
+            await saveChatHistory({ sessions: mergedSessions, currentSessionId });
+            console.log("[History Migration] migrated local-only chats to backend", {
+              resolved_authenticated_user_id: u.id,
+              migrated_count: mergedSessions.length - backendSessions.length,
+            });
+          }
+        } catch (historyError: any) {
+          console.warn("[History Restore] backend restore failed; using local cache", {
+            storage_source: "localStorage",
+            resolved_authenticated_user_id: u.id,
+            backend_restore_success: false,
+            local_cache_hit: localRestored.sessions.length > 0,
+            error: historyError?.message || String(historyError),
+          });
+        }
+
         setSessions(restored.sessions);
         setCurrentSessionId(restored.currentSessionId);
+        lastSavedHistoryKey.current = JSON.stringify(restored);
+        setHistoryHydrated(true);
 
         // Check if user just completed a fresh GitHub authorization
         const justAuthorized = sessionStorage.getItem("just_authorized_github") === "true";
@@ -372,11 +523,16 @@ export default function SkyQueryApp() {
   const handleLogout = async () => {
     await logoutUser();
     localStorage.removeItem("skyquery_session_id");
+    if (user) {
+      clearSessions(getUserHistoryStorageKey(user), user.username);
+    }
     setUser(null);
     setConnection(null);
     setSchemaMetadata(null);
     setSessions([]);
     setCurrentSessionId(null);
+    setHistoryHydrated(false);
+    lastSavedHistoryKey.current = "";
     setPhase("auth");
   };
 
@@ -411,6 +567,18 @@ export default function SkyQueryApp() {
       actionContext?: QueryContext | null
     ) => {
       const messageId = `msg-${Date.now()}`
+      const requestId = `${messageId}-${Math.random().toString(36).slice(2)}`
+      if (activeQueryRef.current) {
+        activeQueryRef.current.cancelled = true
+        activeQueryRef.current.controller.abort()
+        console.log("request_aborted", {
+          requestId: activeQueryRef.current.requestId,
+          reason: "superseded",
+        })
+      }
+      const controller = new AbortController()
+      activeQueryRef.current = { requestId, sessionId, messageId, controller, cancelled: false }
+      console.log("query_started", { requestId, sessionId, messageId })
       const currentSess = sessions.find((s) => s.id === sessionId)
       const queryContext = buildPreviousQueryContext(currentSess, actionContext)
       const newMessage: ChatMessage = {
@@ -455,6 +623,10 @@ export default function SkyQueryApp() {
           };
 
           setTimeout(() => {
+            if (!isActiveQuery(requestId, messageId)) {
+              console.log("stale_response_ignored", { requestId, messageId, source: "validation" })
+              return
+            }
             setSessions((prev) =>
               prev.map((s) =>
                 s.id === sessionId
@@ -469,6 +641,7 @@ export default function SkyQueryApp() {
                   : s
               )
             );
+            clearActiveQuery(requestId)
           }, 400);
           return;
         }
@@ -530,6 +703,10 @@ export default function SkyQueryApp() {
           };
 
           setTimeout(() => {
+            if (!isActiveQuery(requestId, messageId)) {
+              console.log("stale_response_ignored", { requestId, messageId, source: "csv_mock" })
+              return
+            }
             setSessions((prev) =>
               prev.map((s) =>
                 s.id === sessionId
@@ -544,12 +721,17 @@ export default function SkyQueryApp() {
                   : s
               )
             );
+            clearActiveQuery(requestId)
           }, 600);
           return;
         }
 
         try {
-          const apiResponse = await executeQuery(query, sessionId, csvFile, queryContext);
+          const apiResponse = await executeQuery(query, sessionId, csvFile, queryContext, controller.signal);
+          if (!isActiveQuery(requestId, messageId)) {
+            console.log("stale_response_ignored", { requestId, messageId, source: "api_success" })
+            return
+          }
           setSessions((prev) =>
             prev.map((s) =>
               s.id === sessionId
@@ -562,9 +744,15 @@ export default function SkyQueryApp() {
                   ),
                 }
                 : s
-            )
+              )
           );
+          clearActiveQuery(requestId)
         } catch (error: any) {
+          if (error?.name === "AbortError" || !isActiveQuery(requestId, messageId)) {
+            console.log("stale_response_ignored", { requestId, messageId, source: "api_abort_or_stale" })
+            clearActiveQuery(requestId)
+            return
+          }
           console.error("Backend failed:", error);
           const errorMsg = error?.message || String(error);
           
@@ -600,18 +788,31 @@ export default function SkyQueryApp() {
                   ),
                 }
                 : s
-            )
+              )
           );
+          clearActiveQuery(requestId)
         }
       };
 
       runQuery();
     },
-    [sessions]
+    [sessions, clearActiveQuery, isActiveQuery]
   )
 
   const handleRefreshQuery = useCallback(
     async (sessionId: string, messageId: string, query: string) => {
+      const requestId = `${messageId}-refresh-${Math.random().toString(36).slice(2)}`
+      if (activeQueryRef.current) {
+        activeQueryRef.current.cancelled = true
+        activeQueryRef.current.controller.abort()
+        console.log("request_aborted", {
+          requestId: activeQueryRef.current.requestId,
+          reason: "superseded_by_refresh",
+        })
+      }
+      const controller = new AbortController()
+      activeQueryRef.current = { requestId, sessionId, messageId, controller, cancelled: false }
+      console.log("query_started", { requestId, sessionId, messageId, source: "refresh" })
       setSessions((prev) =>
         prev.map((s) =>
           s.id === sessionId
@@ -673,6 +874,10 @@ export default function SkyQueryApp() {
           };
 
           setTimeout(() => {
+            if (!isActiveQuery(requestId, messageId)) {
+              console.log("stale_response_ignored", { requestId, messageId, source: "refresh_csv_mock" })
+              return
+            }
             setSessions((prev) =>
               prev.map((s) =>
                 s.id === sessionId
@@ -687,11 +892,16 @@ export default function SkyQueryApp() {
                   : s
               )
             );
+            clearActiveQuery(requestId)
           }, 600);
           return;
         }
 
-        const apiResponse = await executeQuery(query, sessionId, attachedCSV, queryContext);
+        const apiResponse = await executeQuery(query, sessionId, attachedCSV, queryContext, controller.signal);
+        if (!isActiveQuery(requestId, messageId)) {
+          console.log("stale_response_ignored", { requestId, messageId, source: "refresh_api_success" })
+          return
+        }
         setSessions((prev) =>
           prev.map((s) =>
             s.id === sessionId
@@ -701,10 +911,16 @@ export default function SkyQueryApp() {
                     m.id === messageId ? { ...m, response: apiResponse, isLoading: false } : m
                   ),
                 }
-              : s
+            : s
           )
         );
+        clearActiveQuery(requestId)
       } catch (error: any) {
+        if (error?.name === "AbortError" || !isActiveQuery(requestId, messageId)) {
+          console.log("stale_response_ignored", { requestId, messageId, source: "refresh_api_abort_or_stale" })
+          clearActiveQuery(requestId)
+          return
+        }
         console.error("Backend failed:", error);
         const errorMsg = error?.message || String(error);
         
@@ -737,12 +953,13 @@ export default function SkyQueryApp() {
                     m.id === messageId ? { ...m, response: responseObj, isLoading: false } : m
                   ),
                 }
-              : s
+            : s
           )
         );
+        clearActiveQuery(requestId)
       }
     },
-    [sessions]
+    [sessions, clearActiveQuery, isActiveQuery]
   )
 
   const handleQuerySubmit = useCallback(
@@ -1114,6 +1331,7 @@ export default function SkyQueryApp() {
                   <ChatInputBar 
                     onSubmit={handleQuerySubmit} 
                     isLoading={currentSession?.messages.some(m => m.isLoading)} 
+                    onCancel={stopActiveQuery}
                   />
                 </>
               )}

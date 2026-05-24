@@ -48,7 +48,8 @@ export async function executeQuery(
   question: string,
   sessionId?: string,
   csvContext?: { name: string; headers: string[]; rows: any[] } | null,
-  queryContext?: any
+  queryContext?: any,
+  signal?: AbortSignal
 ): Promise<MockResponse> {
   const body: any = { question, session_id: sessionId };
   if (queryContext) {
@@ -77,6 +78,7 @@ export async function executeQuery(
     credentials: "include",
     headers,
     body: JSON.stringify(body),
+    signal,
   });
 
   const data = await response.json().catch(() => null);
@@ -109,6 +111,18 @@ export async function logoutUser() {
 
 export function getGithubLoginUrl() {
   return `${API_BASE_URL}/auth/github/login`;
+}
+
+// --- Account-scoped chat history API ---
+export async function getChatHistory() {
+  return fetchWithHandler(`${API_BASE_URL}/history/chat-history`);
+}
+
+export async function saveChatHistory(payload: { sessions: any[]; currentSessionId: string | null }) {
+  return fetchWithHandler(`${API_BASE_URL}/history/chat-history`, {
+    method: "PUT",
+    body: JSON.stringify(payload),
+  });
 }
 
 // --- Connection API ---

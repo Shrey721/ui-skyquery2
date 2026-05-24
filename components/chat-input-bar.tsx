@@ -1,15 +1,16 @@
 "use client"
 
 import { motion } from "framer-motion"
-import { Send, Paperclip, X } from "lucide-react"
+import { Send, Paperclip, X, Square } from "lucide-react"
 import { useState } from "react"
 
 interface ChatInputBarProps {
   onSubmit: (query: string, attachedCSV?: { name: string; headers: string[]; rows: any[] } | null) => void
   isLoading?: boolean
+  onCancel?: () => void
 }
 
-export function ChatInputBar({ onSubmit, isLoading = false }: ChatInputBarProps) {
+export function ChatInputBar({ onSubmit, isLoading = false, onCancel }: ChatInputBarProps) {
   const [query, setQuery] = useState("")
   const [isFocused, setIsFocused] = useState(false)
   const [attachedCSV, setAttachedCSV] = useState<{ name: string; headers: string[]; rows: any[] } | null>(null)
@@ -123,14 +124,26 @@ export function ChatInputBar({ onSubmit, isLoading = false }: ChatInputBarProps)
               aria-label="Follow-up query"
             />
 
-            <button
-              type="submit"
-              disabled={!query.trim() || isLoading}
-              className="mr-2 flex h-8 w-8 items-center justify-center rounded-lg bg-primary/90 text-primary-foreground transition-all hover:bg-primary hover:scale-105 disabled:opacity-20 disabled:hover:scale-100 disabled:hover:bg-primary/90 shrink-0"
-              aria-label="Submit follow-up"
-            >
-              <Send className="h-3.5 w-3.5" />
-            </button>
+            {isLoading ? (
+              <button
+                type="button"
+                onClick={onCancel}
+                className="mr-2 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-border/50 bg-secondary/70 text-muted-foreground transition-all hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive"
+                aria-label="Stop query"
+                title="Stop query"
+              >
+                <Square className="h-3.5 w-3.5 fill-current" />
+              </button>
+            ) : (
+              <button
+                type="submit"
+                disabled={!query.trim()}
+                className="mr-2 flex h-8 w-8 items-center justify-center rounded-lg bg-primary/90 text-primary-foreground transition-all hover:bg-primary hover:scale-105 disabled:opacity-20 disabled:hover:scale-100 disabled:hover:bg-primary/90 shrink-0"
+                aria-label="Submit follow-up"
+              >
+                <Send className="h-3.5 w-3.5" />
+              </button>
+            )}
           </div>
         </div>
       </form>
