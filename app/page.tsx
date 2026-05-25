@@ -15,6 +15,7 @@ import { ThemeToggle } from "@/components/theme-toggle"
 import { AuthGate } from "@/components/auth-gate"
 import { ConnectionSetup } from "@/components/connection-setup"
 import type { MockResponse } from "@/lib/mock-data"
+import { frontendConfig } from "@/lib/config"
 
 type QueryContext = {
   action_type?: string
@@ -55,62 +56,7 @@ function isMetadataContext(context?: QueryContext | null): boolean {
 
 function validateQuery(query: string, schemaMetadata: any, queryContext?: QueryContext | null): boolean {
   const trimmed = query.trim();
-  if (trimmed.length < 3) return false;
-  if (isMetadataContext(queryContext)) return true;
-
-  const words = trimmed.toLowerCase()
-    .replace(/[^a-z0-9\s]/g, "") // remove punctuation
-    .split(/\s+/)
-    .filter(w => w.length > 0);
-
-  if (words.length === 0) return false;
-
-  // Comprehensive aviation-domain and standard query term dictionary
-  const validDomainTerms = new Set([
-    // Aviation terms
-    "flight", "flights", "airport", "airports", "weather", "radar", "track", "tracks", 
-    "plane", "planes", "airplane", "airplanes", "airline", "airlines", "route", "routes", 
-    "altitude", "altitudes", "speed", "speeds", "delay", "delays", "status", "coordinate", 
-    "coordinates", "pilot", "pilots", "carrier", "carriers", "icao", "iata", "observation", 
-    "observations", "elevation", "elevations", "wind", "temp", "temperature", "cloud", "rain",
-    "aircraft", "aircrafts", "aviation", "skyquery", "sky", "query",
-
-    // SQL / Query keywords
-    "show", "list", "get", "find", "select", "what", "where", "how", "who", "when", 
-    "average", "avg", "max", "min", "sum", "total", "group", "sort", "order", "filter", 
-    "limit", "count", "by", "top", "latest", "highest", "lowest", "many", "much", "all",
-    "chart", "graph", "table", "visualize", "view",
-
-    // CSV / Attachments
-    "csv", "file", "attachment", "uploaded", "upload", "dataset", "data"
-  ]);
-
-  // Extract table and column names from schemaMetadata
-  if (schemaMetadata && schemaMetadata.tables) {
-    schemaMetadata.tables.forEach((t: any) => {
-      if (t.name) {
-        validDomainTerms.add(t.name.toLowerCase());
-        // Also split table names by underscore/hyphen
-        t.name.toLowerCase().split(/[-_]/).forEach((sub: string) => {
-          if (sub.length > 2) validDomainTerms.add(sub);
-        });
-      }
-      if (t.columns) {
-        t.columns.forEach((c: any) => {
-          if (c.name) {
-            validDomainTerms.add(c.name.toLowerCase());
-            c.name.toLowerCase().split(/[-_]/).forEach((sub: string) => {
-              if (sub.length > 2) validDomainTerms.add(sub);
-            });
-          }
-        });
-      }
-    });
-  }
-
-  // Check if at least one word is in our validDomainTerms list
-  const hasValidWord = words.some(w => validDomainTerms.has(w));
-  return hasValidWord;
+  return trimmed.length >= 3 || isMetadataContext(queryContext);
 }
 
 function generateSessionTitle(query: string): string {
@@ -185,7 +131,6 @@ function buildBackendErrorResponse(errorMsg: string, error?: any): MockResponse 
       followUps: [],
       rowCount: 0,
       resultType: "invalid",
-      isMockFallback: false,
       executionError: error.user_message || errorMsg,
       errorType: error.error_type,
       source: error.source || error.catalog,
@@ -209,7 +154,6 @@ function buildBackendErrorResponse(errorMsg: string, error?: any): MockResponse 
     followUps: [],
     rowCount: 0,
     resultType: "invalid",
-    isMockFallback: false,
     executionError: errorMsg,
   }
 }
@@ -401,7 +345,7 @@ export default function SkyQueryApp() {
 
     async function loadInitialState() {
       console.log("[Auth Bootstrap] Current Frontend URL:", window.location.href);
-      console.log("[Auth Bootstrap] Backend API URL Base:", process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000");
+      console.log("[Auth Bootstrap] Backend API URL Base:", frontendConfig.apiBaseUrl);
       console.log("[Auth Bootstrap] Active localStorage session_id:", localStorage.getItem("skyquery_session_id"));
       
       try {
@@ -599,27 +543,22 @@ export default function SkyQueryApp() {
         )
       )
 
-      // Start API call, fallback to mock data
+      // Start API call or preview user-provided file rows locally.
       const runQuery = async () => {
         // Validation check
         const isValid = validateQuery(query, schemaMetadata, queryContext);
         if (!isValid) {
           const invalidResponse: MockResponse = {
-            summary: "I couldnâ€™t understand this query. Try asking about flights, airports, weather, or radar tracks.",
+            summary: "Please enter a more specific question about the connected data.",
             kpis: [],
             chartTitle: "Invalid Query",
             chartBars: [],
             tableHeaders: [],
             tableRows: [],
             sql: "",
-            followUps: [
-              "Show flights grouped by status",
-              "Show airports sorted by elevation",
-              "Show weather observations over time"
-            ],
+            followUps: [],
             rowCount: 0,
             resultType: "invalid",
-            isMockFallback: false
           };
 
           setTimeout(() => {
@@ -676,7 +615,7 @@ export default function SkyQueryApp() {
           });
           const categoricalCols = headers.filter(h => !numericCols.includes(h));
 
-          const mockResponse: MockResponse = {
+          const fileResponse: MockResponse = {
             summary: `Successfully parsed and visualized attached dataset: ${csvFile.name}. Identified ${categoricalCols.length} categorical columns and ${numericCols.length} numeric metrics.`,
             kpis: [
               { label: "Total Rows", value: String(rows.length), sub: "Uploaded CSV rows" },
@@ -694,17 +633,17 @@ export default function SkyQueryApp() {
             tableRows: rows.map(r => ({
               cells: headers.map(h => String(r[h] || ""))
             })),
-            sql: `-- Custom query executed on client-side uploaded CSV:\nSELECT * FROM read_csv('${csvFile.name}')`,
+            sql: "",
             followUps: [`Summarize ${csvFile.name}`, `Analyze data in ${csvFile.name}`],
             rowCount: rows.length,
             resultType: "chart",
             rows: rows,
-            isMockFallback: true
+            source: "Uploaded file preview"
           };
 
           setTimeout(() => {
             if (!isActiveQuery(requestId, messageId)) {
-              console.log("stale_response_ignored", { requestId, messageId, source: "csv_mock" })
+              console.log("stale_response_ignored", { requestId, messageId, source: "csv_preview" })
               return
             }
             setSessions((prev) =>
@@ -714,7 +653,7 @@ export default function SkyQueryApp() {
                       ...s,
                       messages: s.messages.map((m) =>
                         m.id === messageId
-                          ? { ...m, response: mockResponse, isLoading: false }
+                          ? { ...m, response: fileResponse, isLoading: false }
                           : m
                       ),
                     }
@@ -769,7 +708,6 @@ export default function SkyQueryApp() {
               followUps: [],
               rowCount: 0,
               resultType: "invalid",
-              isMockFallback: false,
               executionError: "Live Copilot session expired or unavailable. Please reconnect authentication."
             };
           } else {
@@ -847,7 +785,7 @@ export default function SkyQueryApp() {
           });
           const categoricalCols = headers.filter(h => !numericCols.includes(h));
 
-          const mockResponse: MockResponse = {
+          const fileResponse: MockResponse = {
             summary: `Successfully parsed and visualized attached dataset: ${attachedCSV.name}. Identified ${categoricalCols.length} categorical columns and ${numericCols.length} numeric metrics.`,
             kpis: [
               { label: "Total Rows", value: String(rows.length), sub: "Uploaded CSV rows" },
@@ -865,17 +803,17 @@ export default function SkyQueryApp() {
             tableRows: rows.map(r => ({
               cells: headers.map(h => String(r[h] || ""))
             })),
-            sql: `-- Custom query executed on client-side uploaded CSV:\nSELECT * FROM read_csv('${attachedCSV.name}')`,
+            sql: "",
             followUps: [`Summarize ${attachedCSV.name}`, `Analyze data in ${attachedCSV.name}`],
             rowCount: rows.length,
             resultType: "chart",
             rows: rows,
-            isMockFallback: true
+            source: "Uploaded file preview"
           };
 
           setTimeout(() => {
             if (!isActiveQuery(requestId, messageId)) {
-              console.log("stale_response_ignored", { requestId, messageId, source: "refresh_csv_mock" })
+              console.log("stale_response_ignored", { requestId, messageId, source: "refresh_csv_preview" })
               return
             }
             setSessions((prev) =>
@@ -885,7 +823,7 @@ export default function SkyQueryApp() {
                       ...s,
                       messages: s.messages.map((m) =>
                         m.id === messageId
-                          ? { ...m, response: mockResponse, isLoading: false }
+                          ? { ...m, response: fileResponse, isLoading: false }
                           : m
                       ),
                     }
@@ -937,7 +875,6 @@ export default function SkyQueryApp() {
             followUps: [],
             rowCount: 0,
             resultType: "invalid",
-            isMockFallback: false,
             executionError: "Live Copilot session expired or unavailable. Please reconnect authentication."
           };
         } else {

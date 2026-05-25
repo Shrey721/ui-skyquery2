@@ -26,19 +26,11 @@ import { detectGeoCoordinateKeys } from "./geo-map"
 const GeoMap = dynamic(() => import("./geo-map").then(m => ({ default: m.GeoMap })), { ssr: false })
 
 // Types matching application response structures
-export interface ChartBar {
-  label: string
-  value: number
-  color: "primary" | "accent" | "warning" | "muted"
-}
-
 interface ResultVisualizerProps {
   headers: string[]
   rows: any[]
   chartTitle?: string
   userQuery?: string
-  isMockFallback?: boolean
-  mockChartBars?: ChartBar[]
   rendering?: any
   queryResultId?: string
   initialChartType?: VizType | null
@@ -61,7 +53,7 @@ export interface VisualizationIntentDetails {
   normalizedIntent: string | null
 }
 
-// Map mock color keys to theme colors
+// Map response color keys to theme colors
 function getThemeColor(colorKey: string): string {
   switch (colorKey) {
     case "primary":
@@ -675,8 +667,6 @@ export function ResultVisualizer({
   rows,
   chartTitle,
   userQuery,
-  isMockFallback = false,
-  mockChartBars = [],
   rendering,
   queryResultId,
   initialChartType,
@@ -721,24 +711,6 @@ export function ResultVisualizer({
 
   // Process and clean raw data
   const { data, subtitle, viz } = useMemo(() => {
-    // If mock fallback is active and we have direct mock chart data, let's use it for exact representation
-    if (isMockFallback && mockChartBars && mockChartBars.length > 0) {
-      const formattedMock = mockChartBars.map(b => ({
-        name: b.label,
-        value: b.value,
-        rawColor: b.color,
-      }))
-      return {
-        data: formattedMock,
-        subtitle: undefined,
-        viz: {
-          type: "bar" as const,
-          xAxisKey: "name",
-          yAxisKeys: ["value"],
-        }
-      }
-    }
-
     if (!rows || rows.length === 0) {
       return { data: [], subtitle: undefined, viz: { type: "fallback" as const } }
     }
@@ -761,7 +733,7 @@ export function ResultVisualizer({
     const inferred = inferVisualization(headers, cleanedRows)
 
     return { data: cleanedRows, subtitle: undefined, viz: inferred }
-  }, [headers, rows, isMockFallback, mockChartBars])
+  }, [headers, rows])
 
   // Get all compatible visualizations for front-end control toggling
   const compatibleList = useMemo(() => {

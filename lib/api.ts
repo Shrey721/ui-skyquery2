@@ -1,10 +1,9 @@
 ﻿import { MockResponse } from "./mock-data";
 
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL
-  ? `${process.env.NEXT_PUBLIC_API_BASE_URL}/api/v1`
-  : "http://localhost:8000/api/v1";
+import { frontendConfig } from "./config";
 
-const QUERY_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000";
+const API_BASE_URL = frontendConfig.apiV1BaseUrl;
+const QUERY_BASE_URL = frontendConfig.apiBaseUrl;
 
 async function fetchWithHandler(url: string, options: RequestInit = {}) {
   let sessionId = null;
@@ -216,7 +215,6 @@ function adaptBackendResponse(backendData: any): MockResponse {
       rowCount: 0,
       resultType: "invalid",
       rows: [],
-      isMockFallback: false,
       executionError: backendData.user_message,
       errorType: backendData.error_type,
       source: backendData.source || backendData.catalog,

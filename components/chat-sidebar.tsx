@@ -484,7 +484,7 @@ export function ChatSidebar({
                   <div className="flex items-center gap-2 pt-1.5 border-t border-border/50">
                     <span className={`h-2 w-2 rounded-full ${connectionStatus === "connected" && schemaTables.length > 0 ? "bg-[#10b981]" : "bg-yellow-500 animate-pulse"}`} />
                     <span className="text-[10px] text-foreground font-semibold">
-                      {connectionStatus === "connected" && schemaTables.length > 0 ? "Live Backend Mode" : "Sandbox Mock Mode"}
+                      {connectionStatus === "connected" && schemaTables.length > 0 ? "Data source ready" : "No data source selected"}
                     </span>
                   </div>
                 </div>

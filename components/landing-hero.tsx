@@ -8,9 +8,9 @@ import { useState, useEffect, useRef, useCallback } from "react"
 
 export function generateSuggestionsFromMetadata(schemaMetadata: any): string[][] {
   const defaultSuggestions = [
-    ["Show Delta delays at ATL yesterday", "Tables related to airports?", "Worst weather impact by carrier"],
-    ["On-time % by route last 7 days", "Show me tail numbers with 3+ delays", "Fleet utilization heatmap"],
-    ["Weather correlation with delays", "ORD vs MDW operational comparison", "Revenue by carrier this quarter"],
+    ["List available tables", "Show available columns", "Preview rows from a selected table"],
+    ["Count rows by a category", "Summarize a numeric field", "Show recent records"],
+    ["Compare two fields", "Group rows by a field", "Map rows with coordinates"],
   ];
 
   if (!schemaMetadata || !schemaMetadata.tables || schemaMetadata.tables.length === 0) {
@@ -37,13 +37,13 @@ export function generateSuggestionsFromMetadata(schemaMetadata: any): string[][]
           generated.push(`Compare flights by airline`);
         }
         if (cols.includes("origin") || cols.includes("destination")) {
-          generated.push(`Show flights from ATL by destination`);
+          generated.push(`Show flights grouped by destination`);
         }
       } else if (tName.toLowerCase().includes("airport")) {
         if (cols.includes("elevation_ft") || cols.includes("elevation")) {
           generated.push(`Show airports sorted by elevation`);
         } else {
-          generated.push(`Show airports sorted by size`);
+          generated.push(`Show records from ${tName}`);
         }
       } else if (tName.toLowerCase().includes("weather")) {
         generated.push(`Show weather observations by airport`);
@@ -149,9 +149,9 @@ export function LandingHero({
   }
 
   const [allSuggestions, setAllSuggestions] = useState<string[][]>([
-    ["Show Delta delays at ATL yesterday", "Tables related to airports?", "Worst weather impact by carrier"],
-    ["On-time % by route last 7 days", "Show me tail numbers with 3+ delays", "Fleet utilization heatmap"],
-    ["Weather correlation with delays", "ORD vs MDW operational comparison", "Revenue by carrier this quarter"],
+    ["List available tables", "Show available columns", "Preview rows from a selected table"],
+    ["Count rows by a category", "Summarize a numeric field", "Show recent records"],
+    ["Compare two fields", "Group rows by a field", "Map rows with coordinates"],
   ]);
   const inputRef = useRef<HTMLInputElement>(null)
   const typingTimeoutRef = useRef<NodeJS.Timeout | null>(null)

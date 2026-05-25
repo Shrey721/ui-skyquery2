@@ -20,7 +20,7 @@ import {
 } from "lucide-react"
 
 import type { ChatMessage } from "@/app/page"
-import type { MockResponse, ChartBar } from "@/lib/mock-data"
+import type { MockResponse } from "@/lib/mock-data"
 import { ResultVisualizer, detectLiveAirspaceIntent, detectVisualizationIntent, getCompatibleVisualizations, inferVisualization } from "./result-visualizer"
 import { detectGeoCoordinateKeys } from "./geo-map"
 
@@ -163,20 +163,6 @@ function normalizeInsightCards(cards: any[] | undefined) {
     .filter((card) => card.body)
 }
 
-function barColor(color: ChartBar["color"]): string {
-  switch (color) {
-    case "primary":
-      return "var(--primary)"
-    case "accent":
-      return "var(--accent)"
-    case "warning":
-      return "#f59e0b"
-    case "muted":
-    default:
-      return "rgba(34,211,238,0.25)"
-  }
-}
-
 // ---------- Inline loading dots ----------
 function InlineLoader() {
   const steps = [
@@ -226,9 +212,9 @@ export function generateFollowUpsFromMetadata(
   schemaMetadata: any
 ): string[] {
   const fallbackFollowUps = [
-    "Analyze route delays further",
-    "Show worst delay reasons",
-    "Compare with average speeds"
+    "Show more rows",
+    "Group results by a field",
+    "List available columns"
   ];
 
   try {
@@ -245,16 +231,13 @@ export function generateFollowUpsFromMetadata(
     // Context A: Aviation-specific extremely precise follow-ups
     if (tableNames.some((t: string) => t.toLowerCase().includes("flight"))) {
       if (returnedCols.includes("status")) {
-        suggestions.push("Show worst delay reasons");
-        suggestions.push("On-time % by route last 7 days");
+        suggestions.push("Group results by status");
       }
       if (returnedCols.includes("airline") || returnedCols.includes("carrier")) {
-        suggestions.push("Compare with average speeds");
-        suggestions.push("Worst weather impact by carrier");
+        suggestions.push("Group results by carrier");
       }
       if (returnedCols.includes("airport") || returnedCols.includes("origin") || returnedCols.includes("destination")) {
-        suggestions.push("ORD vs MDW operational comparison");
-        suggestions.push("Show airports sorted by elevation");
+        suggestions.push("Group results by location");
       }
     }
 
@@ -280,9 +263,11 @@ export function generateFollowUpsFromMetadata(
     // Guarantee unique and populated suggestions
     const unique = Array.from(new Set(suggestions)).filter(Boolean);
     while (unique.length < 3) {
-      const randFallback = fallbackFollowUps[Math.floor(Math.random() * fallbackFollowUps.length)];
-      if (!unique.includes(randFallback)) {
-        unique.push(randFallback);
+      const nextFallback = fallbackFollowUps.find((item) => !unique.includes(item));
+      if (nextFallback) {
+        unique.push(nextFallback);
+      } else {
+        break;
       }
     }
 
@@ -469,14 +454,14 @@ export function generateInsightPanel(
   const qLower = query.toLowerCase()
 
   let keyInsight = summaryText || `Successfully analysed ${rows.length} records across ${headers.length} attributes.`
-  let possibleReason = "Data distribution matches established catalog parameters for aviation records."
-  let suggestedFollowUp = "Break down this metric by carrier or airport location to identify specific outliers."
+  let possibleReason = "This view is based only on returned query rows."
+  let suggestedFollowUp = "Refine the query or choose another returned field for comparison."
 
   if (rows.length === 0) {
     return {
       keyInsight: "No matching records found for this query context.",
-      possibleReason: "The filters applied (e.g. date range, carrier, airport) had zero intersections in the active dataset.",
-      suggestedFollowUp: "Try widening your search window, clearing filters, or checking table columns."
+      possibleReason: "No rows were returned by the data source.",
+      suggestedFollowUp: "Try widening filters or inspecting available fields."
     }
   }
 
@@ -503,27 +488,27 @@ export function generateInsightPanel(
     const avgDelay = delayVals.reduce((a, b) => a + b, 0) / rows.length
 
     if (hasTime) {
-      keyInsight = `Flight delays demonstrate a distinct temporal cycle, averaging ${avgDelay.toFixed(1)} minutes across the period.`
-      possibleReason = "High congestion peaks during early evening blocks, cascading delays down late departures."
-      suggestedFollowUp = "Correlate weather precipitation records for these specific peak hourly delay timestamps."
+      keyInsight = `The returned delay values average ${avgDelay.toFixed(1)} across the selected time field.`
+      possibleReason = "The average is calculated from returned values only."
+      suggestedFollowUp = "Compare the delay field across another returned dimension."
     } else {
-      keyInsight = `Carrier/Route operational metrics indicate a mean departure discrepancy of ${avgDelay.toFixed(1)} minutes.`
-      possibleReason = "Aircraft turnaround schedules and ground crew resource availability vary significantly between hubs."
-      suggestedFollowUp = "Query weather conditions at the destination airports to identify weather-caused delay peaks."
+      keyInsight = `The returned delay values average ${avgDelay.toFixed(1)}.`
+      possibleReason = "The average is calculated from returned values only."
+      suggestedFollowUp = "Group this delay field by another returned dimension."
     }
   } else if (hasTime && numericCols.length > 0) {
     const firstNum = numericCols[0]
-    keyInsight = `Historical analysis of ${firstNum} shows consistent fluctuations across time divisions.`
-    possibleReason = "Operations are highly subject to weekly business cycles and seasonal travel demand."
-    suggestedFollowUp = `Run a scatter plot of ${firstNum} against weather conditions to evaluate environmental factors.`
+    keyInsight = `The result includes ${firstNum} values grouped over a time field.`
+    possibleReason = "The result contains a time field and a numeric field."
+    suggestedFollowUp = `Compare ${firstNum} with another returned metric.`
   } else if (qLower.includes("elevation") || qLower.includes("airport")) {
-    keyInsight = "Airport topological profiles show extreme variation, impacting routing elevation models."
-    possibleReason = "Regional geography and local municipality space regulations dictate runway elevations."
-    suggestedFollowUp = "Compare airport sizes or runway counts with local elevation to look for correlation."
+    keyInsight = summaryText || `The query returned ${rows.length} row(s) containing location-related fields.`
+    possibleReason = "The result contains fields referenced in the query."
+    suggestedFollowUp = "Compare returned location fields with a numeric measure."
   } else if (qLower.includes("weather")) {
-    keyInsight = "Weather variables (wind speed, temperature) exhibit significant local variance between stations."
-    possibleReason = "Active high-pressure atmospheric fronts are driving regional weather patterns."
-    suggestedFollowUp = "Cross-reference flights during these weather observations to quantify exact delay patterns."
+    keyInsight = summaryText || `The query returned ${rows.length} row(s) containing weather-related fields.`
+    possibleReason = "The result contains fields referenced in the query."
+    suggestedFollowUp = "Group returned values by another available field."
   }
 
   return {
@@ -545,13 +530,13 @@ function generateRelaxedFilterFollowUps(userQuery: string): string[] {
     suggestions.push("Try a different airport");
   }
 
-  suggestions.push("Check all flights from this airport");
+  suggestions.push("Show rows without the current filter");
   
   if (suggestions.length < 3) {
     suggestions.push("Relax date or time filter");
   }
   if (suggestions.length < 3) {
-    suggestions.push("Query broader aviation dataset");
+    suggestions.push("Inspect available fields");
   }
 
   return suggestions.slice(0, 3);
@@ -574,42 +559,42 @@ function generateContextualSummary(
   // Delay queries
   if (q.includes("delay") || q.includes("delayed") || q.includes("late")) {
     if (headers.includes("carrier") || headers.includes("airline") || headers.includes("unique_carrier")) {
-      return "Detected operational delay patterns grouped by carrier.";
+      return "Returned values grouped by a category field.";
     }
     if (headers.includes("airport") || headers.includes("origin") || headers.includes("dest")) {
-      return "Flight status and airport delays were analyzed across active routes.";
+      return "Returned values grouped by location fields.";
     }
     if (q.includes("hour") || q.includes("time") || headers.includes("hour")) {
-      return "Detected weather and scheduling delay trends over different hours of the day.";
+      return "Returned values summarized across a time field.";
     }
-    return "Weather-related delay and operational trends were identified over time.";
+    return "Returned values include a delay-related field.";
   }
 
   // Duration queries
   if (q.includes("duration") || q.includes("time") || q.includes("length") || q.includes("how long")) {
     if (q.includes("hour") || headers.includes("hour") || headers.includes("departure_hour")) {
-      return "Here’s the hourly breakdown of average flight duration.";
+      return "Returned values summarized across a time field.";
     }
-    return "Average flight duration and routing times analyzed across active sectors.";
+    return "Returned values include a duration-related field.";
   }
 
   // Status queries
   if (q.includes("status") || q.includes("cancelled") || q.includes("diverted")) {
-    return "Flight status distribution was analyzed across active routes.";
+    return "Returned values include a status-related field.";
   }
 
   // Destination / Origin / Routes
   if (q.includes("route") || q.includes("destination") || q.includes("popular") || q.includes("most") || q.includes("frequency")) {
-    return "Analyzed route frequencies and destination density for active flight segments.";
+    return "Returned values grouped by location fields.";
   }
 
   // Fallback but clean summary
   if (q.includes("average") || q.includes("avg") || q.includes("mean")) {
-    return "Statistical summary of average metrics captured from aviation datasets.";
+    return "Summary of returned average values.";
   }
 
   // Clean conversational fallback instead of technical executions
-  return "Here is the localized analysis of the filtered aviation dataset.";
+  return defaultSummary || "Analysis of returned data.";
 }
 
 // ---------- Single message result ----------
@@ -804,7 +789,6 @@ function MessageResult({
 
   const [activeTab, setActiveTab] = useState<ActiveTab>(parsedTabIntent)
   const [isPinned, setIsPinned] = useState(false)
-  const [isRefreshing, setIsRefreshing] = useState(false)
   const [copiedSql, setCopiedSql] = useState(false)
   const [showDiagnostics, setShowDiagnostics] = useState(false)
   const [tablePage, setTablePage] = useState(0)
@@ -1097,18 +1081,14 @@ function MessageResult({
         <div className="space-y-1">
           <h3 className="text-sm font-semibold text-foreground">I couldn’t understand this query</h3>
           <p className="text-xs text-muted-foreground/85 max-w-md mx-auto leading-relaxed">
-            Try asking about flights, airports, weather, or radar tracks.
+            Try restating the question using fields or tables from your connected data.
           </p>
         </div>
         
         <div className="pt-4 border-t border-border/20">
           <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground mb-2 select-none">Suggested Prompts</p>
           <div className="flex flex-col gap-2 max-w-sm mx-auto">
-            {[
-              "Show flights grouped by status",
-              "Show airports sorted by elevation",
-              "Show weather observations over time"
-            ].map((f) => (
+            {(response.followUps || []).map((f) => (
               <button
                 key={f}
                 onClick={() => onFollowUp(f)}
@@ -1253,24 +1233,12 @@ function MessageResult({
                   <Pin className="h-3.5 w-3.5" />
                 </button>
                 <button
-                  onClick={() => {
-                    setIsRefreshing(true)
-                    setTimeout(() => {
-                      setIsRefreshing(false)
-                      alert("Query refreshed with latest live Starburst data!")
-                    }, 800)
-                  }}
+                  onClick={() => sessionId && messageId && onRefreshQuery?.(sessionId, messageId, userQuery)}
                   className="rounded p-1.5 text-muted-foreground hover:bg-secondary/40 hover:text-foreground cursor-pointer"
                   title="Refresh result"
                 >
-                  <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? "animate-spin" : ""}`} />
+                  <RefreshCw className="h-3.5 w-3.5" />
                 </button>
-
-                {(response as any).isMockFallback && (
-                  <span className="rounded bg-yellow-500/20 px-1.5 py-0.5 text-[9px] font-medium text-yellow-500">
-                    Mock Mode
-                  </span>
-                )}
                 {response.resultType === "chart" && (
                   <span className="text-[10px] text-muted-foreground/50">
                     {response.rowCount} rows
@@ -1298,8 +1266,6 @@ function MessageResult({
                   rows={rowsToUse}
                   chartTitle={response.chartTitle}
                   userQuery={userQuery}
-                  isMockFallback={response.isMockFallback}
-                  mockChartBars={response.chartBars}
                   rendering={rendering}
                   queryResultId={messageId}
                   initialChartType={initialChartType}

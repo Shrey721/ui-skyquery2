@@ -3,6 +3,7 @@
 import { useEffect, useState, useRef, useCallback, useMemo } from "react"
 import { motion, AnimatePresence } from "framer-motion"
 import { Maximize2, X, RefreshCw, Radio, Globe, Filter, ChevronDown, Crosshair } from "lucide-react"
+import { frontendConfig } from "@/lib/config"
 
 // ─────────────────────────────────────────────────────
 // Types
@@ -32,8 +33,6 @@ interface GeoMapProps {
   onModeChange?: (m: "query" | "live") => void
   queryResultId?: string
 }
-
-const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000"
 
 // ─────────────────────────────────────────────────────
 // Coordinate detection helpers
@@ -515,7 +514,7 @@ function useLiveAircraft(active: boolean) {
       const sessionId = typeof window !== "undefined" ? localStorage.getItem("skyquery_session_id") : null
       const headers: any = { "Content-Type": "application/json" }
       if (sessionId) { headers["Authorization"] = `Bearer ${sessionId}`; headers["X-Session-ID"] = sessionId }
-      const res = await fetch(`${API_BASE}/api/v1/flights/live`, { credentials: "include", headers })
+      const res = await fetch(`${frontendConfig.apiV1BaseUrl}/flights/live`, { credentials: "include", headers })
       if (!res.ok) throw new Error(`${res.status}`)
       const data = await res.json()
       setAircraft(Array.isArray(data) ? data : data.aircraft ?? [])
@@ -596,7 +595,7 @@ export function GeoMap({ rows = [], headers = [], mode: externalMode, onModeChan
     setMapKey(k => k + 1)
   }
 
-  const hasGeoData = mode === "query" ? geoRows.length > 0 : true
+  const hasGeoData = mode === "query" ? geoRows.length > 0 : aircraft.length > 0
 
   useEffect(() => {
     if (externalMode && externalMode !== mode) {
@@ -791,6 +790,25 @@ export function GeoMap({ rows = [], headers = [], mode: externalMode, onModeChan
             <Globe className="h-10 w-10 text-muted-foreground/30" />
             <p className="text-sm font-semibold text-foreground/70">No geographic coordinate fields detected in this result set.</p>
             <p className="max-w-xs text-xs text-muted-foreground">SkyQuery could not find a valid latitude/longitude pair or range-checked geographic numeric pair in this result set. View the table or include coordinate fields in the query result.</p>
+          </div>
+        )}
+
+        {mode === "live" && liveLoading && rawAircraft.length === 0 && (
+          <div className="flex min-h-[200px] items-center justify-center rounded-xl border border-border/30 bg-secondary/10 p-8 text-sm text-muted-foreground">
+            Loading live location data...
+          </div>
+        )}
+
+        {mode === "live" && !liveLoading && liveError && rawAircraft.length === 0 && (
+          <div className="flex min-h-[200px] flex-col items-center justify-center gap-2 rounded-xl border border-border/30 bg-secondary/10 p-8 text-center">
+            <p className="text-sm font-semibold text-foreground/70">Live location data is unavailable.</p>
+            <p className="text-xs text-muted-foreground">{liveError}</p>
+          </div>
+        )}
+
+        {mode === "live" && !liveLoading && !liveError && aircraft.length === 0 && (
+          <div className="flex min-h-[200px] items-center justify-center rounded-xl border border-border/30 bg-secondary/10 p-8 text-sm text-muted-foreground">
+            No live location data returned for the current filters.
           </div>
         )}
 
