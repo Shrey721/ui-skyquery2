@@ -7,6 +7,7 @@ import { AnimatedWave } from "@/components/animated-wave"
 import { LandingHero } from "@/components/landing-hero"
 import { ChatSidebar } from "@/components/chat-sidebar"
 import { ChatWorkspace } from "@/components/chat-workspace"
+import { classifyGeoNavigationIntent } from "@/components/result-visualizer"
 import { ChatInputBar } from "@/components/chat-input-bar"
 import { ThinkingTransition } from "@/components/thinking-transition"
 import { executeQuery, getCurrentUser, getGithubLoginUrl, logoutUser, getActiveConnection, getMetadataSchema, testConnection, fullConnect, discoverMetadata, disconnectConnection, discoverSources, saveSelectedSources, refreshSelectedContext, getChatHistory, saveChatHistory } from "@/lib/api"
@@ -33,6 +34,10 @@ export interface ChatMessage {
   id: string
   query: string
   response: MockResponse | null
+  navigation?: {
+    target: "live_airspace" | "geo_map"
+    assistantMessage: string
+  } | null
   timestamp: string
   isLoading: boolean
   attachedCSV?: { name: string; headers: string[]; rows: any[] } | null
@@ -101,7 +106,9 @@ function generateSessionTitle(query: string): string {
 }
 
 function buildPreviousQueryContext(session?: ChatSession | null, actionContext?: QueryContext | null): QueryContext | null {
-  const previous = session?.messages?.slice().reverse().find((message) => message.response)
+  const previous = session?.messages?.slice().reverse().find((message) =>
+    message.response && message.response.resultType !== "navigation"
+  )
   if (!previous?.response && !actionContext) return null
 
   const response: any = previous?.response || {}
@@ -158,6 +165,10 @@ function buildBackendErrorResponse(errorMsg: string, error?: any): MockResponse 
   }
 }
 
+function detectGeoNavigationTarget(query: string): "live_airspace" | "geo_map" | null {
+  return classifyGeoNavigationIntent(query)
+}
+
 export default function SkyQueryApp() {
   const [phase, setPhase] = useState<AppPhase>("loading")
   const [user, setUser] = useState<any>(null)
@@ -183,6 +194,9 @@ export default function SkyQueryApp() {
   } | null>(null)
 
   const currentSession = sessions.find((s) => s.id === currentSessionId) || null
+  const connectionCatalog = connection?.catalog || connection?.default_catalog || ""
+  const connectionSchema = connection?.schema_name || connection?.default_schema || ""
+  const activeCatalogSchema = [connectionCatalog, connectionSchema].filter(Boolean).join(".")
 
   const isActiveQuery = useCallback((requestId: string, messageId: string) => {
     const active = activeQueryRef.current
@@ -511,6 +525,34 @@ export default function SkyQueryApp() {
       actionContext?: QueryContext | null
     ) => {
       const messageId = `msg-${Date.now()}`
+      const geoNavigationTarget = attachedCSV ? null : detectGeoNavigationTarget(query)
+      const currentSess = sessions.find((s) => s.id === sessionId)
+      if (geoNavigationTarget) {
+        const navigationMessage: ChatMessage = {
+          id: messageId,
+          query,
+          response: null,
+          navigation: {
+            target: geoNavigationTarget,
+            assistantMessage: geoNavigationTarget === "live_airspace"
+              ? "Opening Live Airspace."
+              : "Opening Geo Map.",
+          },
+          timestamp: new Date().toISOString(),
+          isLoading: false,
+          attachedCSV,
+          queryContext: null,
+        }
+        setSessions((prev) =>
+          prev.map((s) =>
+            s.id === sessionId
+              ? { ...s, messages: [...s.messages, navigationMessage] }
+              : s
+          )
+        )
+        console.log("geo_navigation_routed", { sessionId, messageId, target: geoNavigationTarget })
+        return
+      }
       const requestId = `${messageId}-${Math.random().toString(36).slice(2)}`
       if (activeQueryRef.current) {
         activeQueryRef.current.cancelled = true
@@ -523,7 +565,6 @@ export default function SkyQueryApp() {
       const controller = new AbortController()
       activeQueryRef.current = { requestId, sessionId, messageId, controller, cancelled: false }
       console.log("query_started", { requestId, sessionId, messageId })
-      const currentSess = sessions.find((s) => s.id === sessionId)
       const queryContext = buildPreviousQueryContext(currentSess, actionContext)
       const newMessage: ChatMessage = {
         id: messageId,
@@ -1171,7 +1212,7 @@ export default function SkyQueryApp() {
                   </span>
                   <span className="hidden sm:inline">{connection ? `${connection.host}:${connection.port}` : "No Connection"}</span>
                   <span className="text-muted-foreground/30 hidden sm:inline">&#183;</span>
-                  <span className="hidden sm:inline">{connection ? `${connection.catalog}.${connection.schema_name}` : "Setup needed"}</span>
+                  <span className="hidden sm:inline">{connection ? activeCatalogSchema || "Scope not selected" : "Setup needed"}</span>
                 </div>
               </div>
               <div className="flex items-center gap-3">
@@ -1232,7 +1273,7 @@ export default function SkyQueryApp() {
               user={user}
               onLogout={handleLogout}
               connectionStatus={connection ? "connected" : "disconnected"}
-              activeCatalogSchema={connection ? `${connection.catalog}.${connection.schema_name}` : ""}
+              activeCatalogSchema={connection ? activeCatalogSchema : ""}
               schemaTables={schemaMetadata?.tables || []}
               onRefreshMetadata={handleRefreshMetadata}
               isRefreshingMetadata={isRefreshingMetadata}

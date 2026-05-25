@@ -26,11 +26,11 @@ export function ConnectionSetup({
 }: ConnectionSetupProps) {
   const [host, setHost] = useState(initialConnection?.host || "")
   const [port, setPort] = useState<number | string>(initialConnection?.port || "")
-  const [catalog, setCatalog] = useState(initialConnection?.catalog || "")
-  const [schema, setSchema] = useState(initialConnection?.schema_name || "")
+  const [catalog, setCatalog] = useState(initialConnection?.catalog || initialConnection?.default_catalog || "")
+  const [schema, setSchema] = useState(initialConnection?.schema_name || initialConnection?.default_schema || "")
   const [username, setUsername] = useState(initialConnection?.username || "")
   const [password, setPassword] = useState(initialConnection?.password || "")
-  const [ssl, setSsl] = useState(initialConnection?.ssl || false)
+  const [ssl, setSsl] = useState(initialConnection?.ssl ?? initialConnection?.ssl_enabled ?? false)
   const [status, setStatus] = useState<"idle" | "testing" | "success" | "error">("idle")
   const [message, setMessage] = useState("")
   const [isTested, setIsTested] = useState(false)
@@ -133,23 +133,23 @@ export function ConnectionSetup({
 
           <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
             <div className="space-y-2">
-              <label className="text-[11px] font-semibold uppercase tracking-wider text-border/200">Catalog <span className="text-[10px] lowercase text-muted-foreground/70">optional</span></label>
+              <label className="text-[11px] font-semibold uppercase tracking-wider text-border/200">Catalog <span className="text-[10px] lowercase text-muted-foreground/70">optional scope</span></label>
               <input
                 type="text"
                 value={catalog}
                 onChange={handleInputChange(setCatalog)}
                 className="w-full rounded-lg border border-border/50 bg-secondary/30 px-3.5 py-2.5 text-sm text-foreground placeholder-muted-foreground/50 focus:border-[#00a381] focus:bg-secondary/50 focus:outline-none transition-colors"
-                placeholder="Optional query context"
+                placeholder="Limit metadata to catalog"
               />
             </div>
             <div className="space-y-2">
-              <label className="text-[11px] font-semibold uppercase tracking-wider text-border/200">Schema <span className="text-[10px] lowercase text-muted-foreground/70">optional</span></label>
+              <label className="text-[11px] font-semibold uppercase tracking-wider text-border/200">Schema <span className="text-[10px] lowercase text-muted-foreground/70">optional scope</span></label>
               <input
                 type="text"
                 value={schema}
                 onChange={handleInputChange(setSchema)}
                 className="w-full rounded-lg border border-border/50 bg-secondary/30 px-3.5 py-2.5 text-sm text-foreground placeholder-muted-foreground/50 focus:border-[#00a381] focus:bg-secondary/50 focus:outline-none transition-colors"
-                placeholder="Optional query context"
+                placeholder="Limit metadata to schema"
               />
             </div>
           </div>

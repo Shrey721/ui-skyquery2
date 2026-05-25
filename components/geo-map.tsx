@@ -31,7 +31,9 @@ interface GeoMapProps {
   // Live mode state passed in from parent (so it persists across re-renders)
   mode?: "query" | "live"
   onModeChange?: (m: "query" | "live") => void
+  enableLivePolling?: boolean
   queryResultId?: string
+  navigationOnly?: boolean
 }
 
 // ─────────────────────────────────────────────────────
@@ -40,6 +42,26 @@ interface GeoMapProps {
 function normalizeHeader(header: string): string {
   return header.toLowerCase().replace(/[^a-z0-9]+/g, "")
 }
+
+const GEO_LOCATION_FIELD_NAMES = new Set([
+  "city",
+  "airport",
+  "origin",
+  "destination",
+  "location",
+  "name",
+  "country",
+  "region",
+  "state",
+])
+
+const GEO_CODE_FIELD_NAMES = new Set([
+  "iata",
+  "icao",
+  "airportcode",
+  "origincode",
+  "destinationcode",
+])
 
 function isValidLat(value: any): boolean {
   const n = Number(value)
@@ -71,11 +93,11 @@ export function detectGeoCoordinateKeys(rows: any[] = [], headers: string[] = []
 
   const latCandidates = headers.filter(header => {
     const h = normalizeHeader(header)
-    return h === "lat" || h === "latitude" || h.endsWith("lat") || h.endsWith("latitude") || h.includes("latitudedeg")
+    return h === "lat" || h === "latitude" || h === "y" || h.endsWith("lat") || h.endsWith("latitude") || h.includes("latitudedeg")
   })
   const lonCandidates = headers.filter(header => {
     const h = normalizeHeader(header)
-    return h === "lon" || h === "lng" || h === "long" || h === "longitude" || h.endsWith("lon") || h.endsWith("lng") || h.endsWith("long") || h.endsWith("longitude") || h.includes("longitudedeg")
+    return h === "lon" || h === "lng" || h === "long" || h === "longitude" || h === "x" || h.endsWith("lon") || h.endsWith("lng") || h.endsWith("long") || h.endsWith("longitude") || h.includes("longitudedeg")
   })
 
   let best: { latKey: string | null; lonKey: string | null; count: number; confidence: number; reason: string } = {
@@ -127,7 +149,7 @@ export function detectGeoCoordinateKeys(rows: any[] = [], headers: string[] = []
   if (geometryKey) {
     const count = rows.filter(row => parseGeometryPoint(row[geometryKey])).length
     const confidence = count / Math.max(rows.length, 1)
-    if (confidence >= 0.6) {
+    if (count > 0) {
       return { latKey: null, lonKey: null, geometryKey, confidence, reason: "wkt_point_geometry" }
     }
   }
@@ -150,6 +172,50 @@ function rowsToGeoPoints(rows: any[], headers: string[]): GeoRow[] {
       return parsed ? { ...row, ...parsed } : null
     })
     .filter((row): row is GeoRow => Boolean(row))
+}
+
+export interface GeoCompatibilityDecision {
+  compatible: boolean
+  latKey: string | null
+  lonKey: string | null
+  geometryKey: string | null
+  confidence: number
+  pointCount: number
+  locationFields: string[]
+  codeFields: string[]
+  reason: string
+}
+
+function detectRecognizableFields(headers: string[], fieldNames: Set<string>): string[] {
+  return headers.filter(header => fieldNames.has(normalizeHeader(header)))
+}
+
+export function detectGeoCompatibility(rows: any[] = [], headers: string[] = []): GeoCompatibilityDecision {
+  const coordinateDetection = detectGeoCoordinateKeys(rows, headers)
+  const pointCount = rowsToGeoPoints(rows, headers).length
+  const locationFields = detectRecognizableFields(headers, GEO_LOCATION_FIELD_NAMES)
+  const codeFields = detectRecognizableFields(headers, GEO_CODE_FIELD_NAMES)
+
+  let reason = coordinateDetection.reason
+  if (pointCount > 0) {
+    reason = coordinateDetection.geometryKey ? "renderable_geometry_points" : "renderable_coordinate_points"
+  } else if (locationFields.length || codeFields.length) {
+    reason = "recognizable_location_or_code_columns_without_coordinate_enrichment"
+  } else if (reason !== "empty_rows_or_headers") {
+    reason = "no_recognizable_geographic_fields"
+  }
+
+  return {
+    compatible: pointCount > 0,
+    latKey: coordinateDetection.latKey,
+    lonKey: coordinateDetection.lonKey,
+    geometryKey: coordinateDetection.geometryKey || null,
+    confidence: coordinateDetection.confidence,
+    pointCount,
+    locationFields,
+    codeFields,
+    reason,
+  }
 }
 
 // ─────────────────────────────────────────────────────
@@ -501,30 +567,77 @@ function MapCore({ geoRows, aircraft, mode, height = 550, fillParent = false, on
 // ─────────────────────────────────────────────────────
 // Live Airspace hook
 // ─────────────────────────────────────────────────────
+const LIVE_RATE_LIMIT_COOLDOWN_SECONDS = 60
+const LIVE_RATE_LIMIT_MESSAGE = "Live airspace provider is rate-limited. Please wait and retry later."
+
 function useLiveAircraft(active: boolean) {
   const [aircraft, setAircraft] = useState<LiveAircraft[]>([])
   const [loading, setLoading] = useState(false)
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [errorCategory, setErrorCategory] = useState<string | null>(null)
+  const [retryAfterSeconds, setRetryAfterSeconds] = useState(0)
+  const cooldownUntilRef = useRef(0)
 
   const fetch_ = useCallback(async () => {
+    if (Date.now() < cooldownUntilRef.current) {
+      setRetryAfterSeconds(Math.ceil((cooldownUntilRef.current - Date.now()) / 1000))
+      return
+    }
     setLoading(true)
     setError(null)
+    setErrorCategory(null)
+    const endpoint = `${frontendConfig.apiV1BaseUrl}/flights/live`
     try {
       const sessionId = typeof window !== "undefined" ? localStorage.getItem("skyquery_session_id") : null
       const headers: any = { "Content-Type": "application/json" }
       if (sessionId) { headers["Authorization"] = `Bearer ${sessionId}`; headers["X-Session-ID"] = sessionId }
-      const res = await fetch(`${frontendConfig.apiV1BaseUrl}/flights/live`, { credentials: "include", headers })
-      if (!res.ok) throw new Error(`${res.status}`)
+      console.debug("Live airspace request", { endpoint })
+      const res = await fetch(endpoint, { credentials: "include", headers })
+      console.debug("Live airspace backend response", { endpoint, status: res.status })
+      if (!res.ok) {
+        const detail = await res.json().catch(() => null)
+        const providerDetail = detail?.detail
+        const message = typeof providerDetail === "object"
+          ? providerDetail.message
+          : providerDetail
+        const category = typeof providerDetail === "object"
+          ? providerDetail.provider_error_category
+          : "unknown"
+        console.warn("Live airspace provider unavailable", { endpoint, status: res.status, provider_error_category: category })
+        if (category === "rate_limited") {
+          cooldownUntilRef.current = Date.now() + LIVE_RATE_LIMIT_COOLDOWN_SECONDS * 1000
+          setRetryAfterSeconds(LIVE_RATE_LIMIT_COOLDOWN_SECONDS)
+          const rateLimitError: any = new Error(LIVE_RATE_LIMIT_MESSAGE)
+          rateLimitError.providerErrorCategory = category
+          throw rateLimitError
+        }
+        const providerError: any = new Error(message || "Live airspace provider unavailable. Check OPENSKY_API_URL or network access.")
+        providerError.providerErrorCategory = category
+        throw providerError
+      }
       const data = await res.json()
-      setAircraft(Array.isArray(data) ? data : data.aircraft ?? [])
+      const liveAircraft = Array.isArray(data) ? data : data.aircraft ?? []
+      console.debug("Live airspace aircraft received", { endpoint, aircraft_count: liveAircraft.length })
+      cooldownUntilRef.current = 0
+      setRetryAfterSeconds(0)
+      setAircraft(liveAircraft)
       setLastUpdated(new Date())
     } catch (e: any) {
-      setError(e.message ?? "Failed to fetch live data")
+      setError(e.message ?? "Live airspace provider unavailable. Check OPENSKY_API_URL or network access.")
+      setErrorCategory(e.providerErrorCategory ?? "unknown")
     } finally {
       setLoading(false)
     }
   }, [])
+
+  useEffect(() => {
+    if (retryAfterSeconds <= 0) return
+    const id = setInterval(() => {
+      setRetryAfterSeconds(Math.max(0, Math.ceil((cooldownUntilRef.current - Date.now()) / 1000)))
+    }, 1000)
+    return () => clearInterval(id)
+  }, [retryAfterSeconds])
 
   useEffect(() => {
     if (!active) return
@@ -533,7 +646,7 @@ function useLiveAircraft(active: boolean) {
     return () => clearInterval(id)
   }, [active, fetch_])
 
-  return { aircraft, loading, lastUpdated, error, refresh: fetch_ }
+  return { aircraft, loading, lastUpdated, error, errorCategory, retryAfterSeconds, refresh: fetch_ }
 }
 
 // ─────────────────────────────────────────────────────
@@ -559,7 +672,7 @@ function filterAircraft(aircraft: LiveAircraft[], f: LiveFilters): LiveAircraft[
 // ─────────────────────────────────────────────────────
 // Main exported GeoMap
 // ─────────────────────────────────────────────────────
-export function GeoMap({ rows = [], headers = [], mode: externalMode, onModeChange, queryResultId }: GeoMapProps) {
+export function GeoMap({ rows = [], headers = [], mode: externalMode, onModeChange, enableLivePolling = true, queryResultId, navigationOnly = false }: GeoMapProps) {
   const [mode, setMode] = useState<"query" | "live">(externalMode ?? "query")
   const [fullscreen, setFullscreen] = useState(false)
   const [pointCount, setPointCount] = useState(0)
@@ -571,8 +684,8 @@ export function GeoMap({ rows = [], headers = [], mode: externalMode, onModeChan
 
   // ── Memoize coordinate detection so it's synchronous (Issue 2) ──
   const geoRows = useMemo(() => rowsToGeoPoints(rows, headers), [rows, headers])
-  const coordinateDetection = useMemo(() => detectGeoCoordinateKeys(rows, headers), [rows, headers])
-  const { aircraft: rawAircraft, loading: liveLoading, lastUpdated, error: liveError, refresh } = useLiveAircraft(mode === "live")
+  const geoCompatibility = useMemo(() => detectGeoCompatibility(rows, headers), [rows, headers])
+  const { aircraft: rawAircraft, loading: liveLoading, lastUpdated, error: liveError, errorCategory: liveErrorCategory, retryAfterSeconds, refresh } = useLiveAircraft(mode === "live" && enableLivePolling)
 
   const aircraft = mode === "live" ? filterAircraft(rawAircraft, filters) : []
 
@@ -612,9 +725,15 @@ export function GeoMap({ rows = [], headers = [], mode: externalMode, onModeChan
       query_result_layer_active: mode === "query",
       map_ready: false,
       hydration_complete: geoRows.length > 0,
-      coordinate_detection: coordinateDetection,
+      detected_columns: headers,
+      matched_latitude_field: geoCompatibility.latKey,
+      matched_longitude_field: geoCompatibility.lonKey,
+      matched_location_fields: geoCompatibility.locationFields,
+      matched_code_fields: geoCompatibility.codeFields,
+      reason_for_incompatibility: geoCompatibility.compatible ? null : geoCompatibility.reason,
+      geo_compatibility: geoCompatibility,
     })
-  }, [mode, geoRows.length, coordinateDetection, queryResultId])
+  }, [mode, geoRows.length, geoCompatibility, headers, queryResultId])
 
   return (
     <>
@@ -709,11 +828,11 @@ export function GeoMap({ rows = [], headers = [], mode: externalMode, onModeChan
                 </button>
                 <button
                   onClick={refresh}
-                  disabled={liveLoading}
+                  disabled={liveLoading || retryAfterSeconds > 0}
                   className="flex items-center gap-1.5 rounded-lg border border-border/40 bg-secondary/30 px-2.5 py-1.5 text-[10px] font-bold uppercase tracking-wider text-muted-foreground transition-all hover:text-foreground disabled:opacity-50"
                 >
                   <RefreshCw className={`h-3 w-3 ${liveLoading ? "animate-spin" : ""}`} />
-                  Refresh
+                  {retryAfterSeconds > 0 ? `Retry in ${retryAfterSeconds}s` : "Refresh"}
                 </button>
               </>
             )}
@@ -769,10 +888,12 @@ export function GeoMap({ rows = [], headers = [], mode: externalMode, onModeChan
               <span className="h-2 w-2 animate-pulse rounded-full bg-[#22d3ee]" />
               <span className="text-[11px] font-bold uppercase tracking-wider text-[#22d3ee]">Live</span>
             </div>
-            <span className="text-[11px] text-muted-foreground">
-              <span className="font-semibold text-foreground">{aircraft.length}</span> aircraft
-              {rawAircraft.length !== aircraft.length && <span className="ml-1 text-muted-foreground/60">({rawAircraft.length} total)</span>}
-            </span>
+            {(!liveError || rawAircraft.length > 0) && (
+              <span className="text-[11px] text-muted-foreground">
+                <span className="font-semibold text-foreground">{aircraft.length}</span> aircraft
+                {rawAircraft.length !== aircraft.length && <span className="ml-1 text-muted-foreground/60">({rawAircraft.length} total)</span>}
+              </span>
+            )}
             {lastUpdated && (
               <span className="text-[11px] text-muted-foreground">
                 Updated <span className="text-foreground">{lastUpdated.toLocaleTimeString()}</span>
@@ -785,11 +906,10 @@ export function GeoMap({ rows = [], headers = [], mode: externalMode, onModeChan
         )}
 
         {/* No geo data fallback */}
-        {mode === "query" && geoRows.length === 0 && (
+        {mode === "query" && geoRows.length === 0 && !navigationOnly && (
           <div className="flex min-h-[200px] flex-col items-center justify-center gap-3 rounded-xl border border-border/30 bg-secondary/10 p-8 text-center">
             <Globe className="h-10 w-10 text-muted-foreground/30" />
-            <p className="text-sm font-semibold text-foreground/70">No geographic coordinate fields detected in this result set.</p>
-            <p className="max-w-xs text-xs text-muted-foreground">SkyQuery could not find a valid latitude/longitude pair or range-checked geographic numeric pair in this result set. View the table or include coordinate fields in the query result.</p>
+            <p className="text-sm font-semibold text-foreground/70">GeoMap needs latitude/longitude or recognizable location/code columns.</p>
           </div>
         )}
 
@@ -801,8 +921,10 @@ export function GeoMap({ rows = [], headers = [], mode: externalMode, onModeChan
 
         {mode === "live" && !liveLoading && liveError && rawAircraft.length === 0 && (
           <div className="flex min-h-[200px] flex-col items-center justify-center gap-2 rounded-xl border border-border/30 bg-secondary/10 p-8 text-center">
-            <p className="text-sm font-semibold text-foreground/70">Live location data is unavailable.</p>
-            <p className="text-xs text-muted-foreground">{liveError}</p>
+            <p className="text-sm font-semibold text-foreground/70">{liveError}</p>
+            {liveErrorCategory === "rate_limited" && retryAfterSeconds > 0 && (
+              <p className="text-xs text-muted-foreground">Retry available in {retryAfterSeconds} seconds.</p>
+            )}
           </div>
         )}
 
@@ -813,7 +935,7 @@ export function GeoMap({ rows = [], headers = [], mode: externalMode, onModeChan
         )}
 
         {/* Map — explicit height wrapper ensures Leaflet gets correct dimensions */}
-        {hasGeoData && (
+        {(hasGeoData || navigationOnly) && (
           <div
             className="relative overflow-hidden rounded-xl border border-border/30 shadow-lg"
             style={{ height: "550px", minHeight: "550px" }}

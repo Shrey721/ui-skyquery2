@@ -21,7 +21,7 @@ import {
 import { motion } from "framer-motion"
 import { BarChart3, LineChart as LineIcon, AlertCircle, Compass, HelpCircle } from "lucide-react"
 import dynamic from "next/dynamic"
-import { detectGeoCoordinateKeys } from "./geo-map"
+import { detectGeoCompatibility } from "./geo-map"
 
 const GeoMap = dynamic(() => import("./geo-map").then(m => ({ default: m.GeoMap })), { ssr: false })
 
@@ -129,7 +129,7 @@ function hasVizTerm(tokens: string[], terms: string[]): boolean {
 
 export function detectVisualizationIntent(userQuery: string): VisualizationIntentDetails {
   const q = userQuery.toLowerCase()
-  const tokens = q.match(/[a-z0-9]+/g) || []
+  const tokens: string[] = q.match(/[a-z0-9]+/g) || []
   const explicitTerms: string[] = []
   const addTerm = (term: string) => { if (!explicitTerms.includes(term)) explicitTerms.push(term) }
 
@@ -184,10 +184,47 @@ export function parseUserIntent(userQuery: string): VizType | "table" | null {
   return detectVisualizationIntent(userQuery).type
 }
 
+export type GeoNavigationTarget = "live_airspace" | "geo_map"
+
+const UI_NAVIGATION_TERMS = new Set([
+  "please", "show", "open", "display", "view", "switch", "change", "select", "go", "take", "me",
+  "to", "the", "a", "tab", "workspace", "screen", "mode", "visualization", "visualisation",
+  "this", "it", "current", "result", "results", "last", "previous", "existing", "on", "as",
+])
+const GEO_VIEW_TERMS = new Set(["geo", "geomap", "geographic", "geospatial", "map"])
+const LIVE_VIEW_TERMS = new Set(["live", "realtime", "real", "time", "airspace", "aircraft", "radar", "traffic"])
+
+/**
+ * UI-only map requests contain a requested workspace and navigation language,
+ * but no dataset, measure, filter, or location terms that require a query.
+ */
+export function classifyGeoNavigationIntent(userQuery: string): GeoNavigationTarget | null {
+  const tokens: string[] = userQuery.toLowerCase().match(/[a-z0-9]+/g) || []
+  if (!tokens.length) return null
+
+  const hasLiveQualifier = tokens.includes("live") || tokens.includes("realtime") ||
+    (tokens.includes("real") && tokens.includes("time"))
+  const hasLiveView = hasLiveQualifier && tokens.some(token => LIVE_VIEW_TERMS.has(token) && !["live", "realtime", "real", "time"].includes(token))
+  const hasGeoView = tokens.some(token => GEO_VIEW_TERMS.has(token))
+  const allowedLiveTerms = new Set([...UI_NAVIGATION_TERMS, ...GEO_VIEW_TERMS, ...LIVE_VIEW_TERMS])
+  const allowedGeoTerms = new Set([...UI_NAVIGATION_TERMS, ...GEO_VIEW_TERMS])
+  const hasNavigationAction = tokens.some(token => UI_NAVIGATION_TERMS.has(token))
+
+  if (hasLiveView && tokens.every(token => allowedLiveTerms.has(token)) && (hasNavigationAction || tokens.length <= 3)) {
+    return "live_airspace"
+  }
+  if (hasGeoView && tokens.every(token => allowedGeoTerms.has(token)) && (hasNavigationAction || tokens.length <= 2)) {
+    return "geo_map"
+  }
+  return null
+}
+
 export function detectLiveAirspaceIntent(userQuery: string): boolean {
-  const q = userQuery.toLowerCase()
-  return /\b(live|realtime|real-time)\b.*\b(airspace|aircraft|radar|flights?)\b/.test(q) ||
-    /\b(airspace|aircraft|radar|flights?)\b.*\b(live|realtime|real-time)\b/.test(q)
+  return classifyGeoNavigationIntent(userQuery) === "live_airspace"
+}
+
+export function detectGeoMapIntent(userQuery: string): boolean {
+  return classifyGeoNavigationIntent(userQuery) === "geo_map"
 }
 
 // Smart type inference engine inspecting values, naming conventions, and shapes
@@ -199,8 +236,8 @@ export function inferVisualization(headers: string[], rows: any[]): InferredViz 
   }
 
   // Selector Rule 1: Geospatial Coordinates Detection
-  const geoDetection = detectGeoCoordinateKeys(rows, headers)
-  if (((geoDetection.latKey && geoDetection.lonKey) || geoDetection.geometryKey) && geoDetection.confidence >= 0.6) {
+  const geoDetection = detectGeoCompatibility(rows, headers)
+  if (geoDetection.compatible) {
     return {
       type: "geo",
       xAxisKey: geoDetection.latKey || geoDetection.geometryKey || undefined,
@@ -364,8 +401,8 @@ export function getCompatibleVisualizations(headers: string[], rows: any[]): Viz
     list.push("stat")
   }
 
-  const geoDetection = detectGeoCoordinateKeys(rows, headers)
-  if (((geoDetection.latKey && geoDetection.lonKey) || geoDetection.geometryKey) && geoDetection.confidence >= 0.6) {
+  const geoDetection = detectGeoCompatibility(rows, headers)
+  if (geoDetection.compatible) {
     list.push("geo")
   }
 
@@ -740,8 +777,8 @@ export function ResultVisualizer({
     return getCompatibleVisualizations(headers, rows)
   }, [headers, rows])
 
-  const geoDetection = useMemo(() => detectGeoCoordinateKeys(rows, headers), [rows, headers])
-  const hasGeoPoints = Boolean(((geoDetection.latKey && geoDetection.lonKey) || geoDetection.geometryKey) && geoDetection.confidence >= 0.6)
+  const geoDetection = useMemo(() => detectGeoCompatibility(rows, headers), [rows, headers])
+  const hasGeoPoints = geoDetection.compatible
   const currentQueryResultId = useMemo(() => {
     return queryResultId || `${headers.join("|")}:${rows.length}:${JSON.stringify(rows[0] || {})}`
   }, [queryResultId, headers, rows])
@@ -1225,7 +1262,7 @@ export function ResultVisualizer({
   }
 
   // Fallback state if result shape has no compatible types and auto-inference fails
-  if (viz.type === "fallback" && !selectedOverride) {
+  if (viz.type === "fallback" && !selectedOverride && !(explicitGeoIntent && hasGeoPoints)) {
     return (
       <motion.div
         className="flex flex-col items-center justify-center gap-3 py-10 px-6 text-center border border-border/40 rounded-xl bg-secondary/10"
@@ -1254,7 +1291,9 @@ export function ResultVisualizer({
         <div className="rounded-lg border border-yellow-500/20 bg-yellow-500/5 p-2 text-[10px] text-yellow-500/90 leading-normal flex items-start gap-1.5">
           <AlertCircle className="h-3.5 w-3.5 flex-shrink-0 mt-0.5 animate-pulse" />
           <span>
-            Requested <strong>{requestedChartType} chart</strong> was not compatible with this result shape, so Auto selected <strong>{finalChartType} chart</strong> instead.
+            {requestedChartType === "geo"
+              ? "GeoMap needs latitude/longitude or recognizable location/code columns."
+              : <>Requested <strong>{requestedChartType} chart</strong> was not compatible with this result shape, so Auto selected <strong>{finalChartType} chart</strong> instead.</>}
           </span>
         </div>
       )}

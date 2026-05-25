@@ -21,8 +21,8 @@ import {
 
 import type { ChatMessage } from "@/app/page"
 import type { MockResponse } from "@/lib/mock-data"
-import { ResultVisualizer, detectLiveAirspaceIntent, detectVisualizationIntent, getCompatibleVisualizations, inferVisualization } from "./result-visualizer"
-import { detectGeoCoordinateKeys } from "./geo-map"
+import { ResultVisualizer, detectGeoMapIntent, detectLiveAirspaceIntent, detectVisualizationIntent, getCompatibleVisualizations, inferVisualization } from "./result-visualizer"
+import { detectGeoCompatibility, GeoMap } from "./geo-map"
 
 interface ChatWorkspaceProps {
   messages: ChatMessage[]
@@ -203,6 +203,95 @@ function InlineLoader() {
       <span className="text-sm">{steps[step]}</span>
     </motion.div>
   )
+}
+
+function GeoNavigationView({
+  navigation,
+  messageId,
+  enableLivePolling,
+  geoSource,
+}: {
+  navigation: NonNullable<ChatMessage["navigation"]>
+  messageId: string
+  enableLivePolling: boolean
+  geoSource: { rows: any[]; headers: string[]; queryResultId: string } | null
+}) {
+  const mode = navigation.target === "live_airspace" ? "live" : "query"
+  const assistantMessage = navigation.target === "geo_map" && !geoSource
+    ? "There is no current map-compatible result to open."
+    : navigation.assistantMessage
+  return (
+    <div className="space-y-4">
+      <motion.p
+        className="text-sm leading-relaxed font-semibold text-foreground bg-primary/[0.03] border-l-2 border-primary/50 pl-3.5 py-1.5 rounded-r-lg"
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        transition={{ duration: 0.3 }}
+      >
+        {assistantMessage}
+      </motion.p>
+      {navigation.target === "live_airspace" ? (
+        <GeoMap
+          mode={mode}
+          enableLivePolling={enableLivePolling}
+          navigationOnly
+          queryResultId={messageId}
+        />
+      ) : geoSource ? (
+        <GeoMap
+          rows={geoSource.rows}
+          headers={geoSource.headers}
+          mode="query"
+          queryResultId={geoSource.queryResultId}
+        />
+      ) : (
+        <div className="rounded-xl border border-border/30 bg-secondary/10 p-6 text-sm text-muted-foreground">
+          No current result contains map-ready geographic fields. Run a query returning locations or latitude/longitude fields first.
+        </div>
+      )}
+    </div>
+  )
+}
+
+function rowsFromResponse(response: MockResponse): { rows: any[]; headers: string[] } {
+  const headers = response.tableHeaders || []
+  const rows = response.rows && response.rows.length > 0
+    ? response.rows
+    : (response.tableRows || []).map((row) =>
+        Object.fromEntries(headers.map((header, index) => [header, row.cells[index]]))
+      )
+  return { rows, headers }
+}
+
+function findCurrentGeoSource(messages: ChatMessage[], beforeIndex: number) {
+  for (let index = beforeIndex - 1; index >= 0; index -= 1) {
+    const message = messages[index]
+    if (!message.response || message.navigation) continue
+    const result = rowsFromResponse(message.response)
+    if (detectGeoCompatibility(result.rows, result.headers).compatible) {
+      return { ...result, queryResultId: message.id }
+    }
+    return null
+  }
+  return null
+}
+
+function getGeoNavigation(message: ChatMessage): NonNullable<ChatMessage["navigation"]> | null {
+  if (message.navigation) return message.navigation
+  if (detectLiveAirspaceIntent(message.query)) {
+    return { target: "live_airspace", assistantMessage: "Opening Live Airspace." }
+  }
+  if (detectGeoMapIntent(message.query)) {
+    return { target: "geo_map", assistantMessage: "Opening Geo Map." }
+  }
+  const response: any = message.response
+  const target = response?.rendering?.navigation_target ||
+    (response?.result_intent?.category === "live_airspace" ? "live_airspace" : null)
+  if (target !== "live_airspace" && target !== "geo_map") return null
+  return {
+    target,
+    assistantMessage: target === "live_airspace" ? "Opening Live Airspace." : "Opening Geo Map.",
+  }
 }
 
 export function generateFollowUpsFromMetadata(
@@ -653,12 +742,12 @@ function MessageResult({
     const resultShapeChartType = normalizeChartType(inferVisualization(headers, rows).type);
     const compatibleCharts = getCompatibleVisualizations(headers, rows);
     const bestSupportedChart = pickBestSupportedChart(compatibleCharts, resultShapeChartType);
-    const geoDetection = detectGeoCoordinateKeys(rows, response.tableHeaders || []);
+    const geoDetection = detectGeoCompatibility(rows, response.tableHeaders || []);
     const backendGeo =
       String(rendering.primary_view || rendering.visualization_type || rendering.selected_chart_mode || "").toLowerCase() === "geo" ||
       Number(rendering.geo_confidence || 0) >= 0.75;
     const compatible = (type: ChartSubtype | null) => Boolean(type && compatibleCharts.includes(type));
-    const geoCompatible = ((geoDetection.latKey && geoDetection.lonKey) || geoDetection.geometryKey) && geoDetection.confidence >= 0.6;
+    const geoCompatible = geoDetection.compatible;
 
     let finalActiveTab: ActiveTab = "table";
     let finalChartSubtype: ChartSubtype | null = null;
@@ -739,6 +828,12 @@ function MessageResult({
       explicit_visualization_intent: explicitIntent.explicit ? explicitIntent.type : null,
       requested_chart_type: userRequestedChart,
       has_coordinate_fields: geoCompatible,
+      detected_columns: headers,
+      matched_latitude_field: geoDetection.latKey,
+      matched_longitude_field: geoDetection.lonKey,
+      matched_location_fields: geoDetection.locationFields,
+      matched_code_fields: geoDetection.codeFields,
+      reason_for_incompatibility: geoCompatible ? null : geoDetection.reason,
       supported_chart_types: compatibleCharts,
       backend_chart_suggestion: backendChartSuggestion,
       backendSuggestedChartType: backendChartSuggestion,
@@ -1256,7 +1351,7 @@ function MessageResult({
               )}
               {visualizationRouting.fallbackReason === "explicit_geo_coordinates_missing" && (
                 <div className="mb-3 rounded-lg border border-yellow-500/20 bg-yellow-500/5 p-2 text-[10px] leading-normal text-yellow-500/90">
-                  Map view unavailable because this result does not include valid coordinate fields.
+                  GeoMap needs latitude/longitude or recognizable location/code columns.
                 </div>
               )}
 
@@ -1482,6 +1577,9 @@ export function ChatWorkspace({
   onRefreshQuery,
 }: ChatWorkspaceProps) {
   const scrollRef = useRef<HTMLDivElement>(null)
+  const latestLiveNavigationMessageId = [...messages].reverse().find((message) =>
+    getGeoNavigation(message)?.target === "live_airspace"
+  )?.id
 
   // Auto-scroll to bottom when messages change
   useEffect(() => {
@@ -1510,6 +1608,8 @@ export function ChatWorkspace({
       <div className="mx-auto w-full max-w-4xl space-y-8 px-4 py-6 md:px-8">
         {messages.map((msg, idx) => {
           const isLatest = idx === messages.length - 1
+          const navigation = getGeoNavigation(msg)
+          const geoSource = navigation?.target === "geo_map" ? findCurrentGeoSource(messages, idx) : null
 
           return (
             <div key={msg.id} className="space-y-4">
@@ -1528,6 +1628,13 @@ export function ChatWorkspace({
               {/* Loading or result */}
               {msg.isLoading ? (
                 <InlineLoader />
+              ) : navigation ? (
+                <GeoNavigationView
+                  navigation={navigation}
+                  messageId={msg.id}
+                  enableLivePolling={msg.id === latestLiveNavigationMessageId}
+                  geoSource={geoSource}
+                />
               ) : msg.response ? (
                 <MessageResult
                   response={msg.response}
